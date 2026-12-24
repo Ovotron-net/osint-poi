@@ -5,7 +5,7 @@ import uuid
 import psycopg
 import pytest
 
-from osint_poi.graph.age import GRAPH_NAME, prepare_age_session
+from osint_poi.graph import GRAPH_NAME, prepare_age_session
 from osint_poi.migrations_runner import downgrade_to_base, upgrade_to_head
 
 pytestmark = pytest.mark.integration

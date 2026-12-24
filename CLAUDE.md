@@ -18,7 +18,7 @@ Backend (run from `backend/`; uv manages Python and dependencies):
 
 - Install: `uv sync`
 - Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
-- Run the Temporal worker (separate process; needs the backing services): `uv run python -m osint_poi.orchestration.worker`. Check the wiring with `POST /orchestration/ping` and `{"message": "hi"}`; the run shows in the Temporal UI. The API returns 504 after 30 s if no worker is running.
+- Run the Temporal worker (separate process; needs the backing services): `uv run python -m osint_poi.orchestration`. Check the wiring with `POST /orchestration/ping` and `{"message": "hi"}`; the run shows in the Temporal UI. The API returns 504 after 30 s if no worker is running.
 - Unit tests (no containers needed; Temporal workflow tests download Temporal's test server on first run): `uv run pytest`
 - Integration tests (start the backing services first): `uv run pytest -m integration`
 - Apply database migrations (backing services must be running): `uv run alembic upgrade head`. Create a new one with `uv run alembic revision -m "describe change"`. Migrations live in `backend/src/osint_poi/migrations/versions/`. Migration tests run against a throwaway database, never the dev one.
@@ -26,6 +26,7 @@ Backend (run from `backend/`; uv manages Python and dependencies):
 - A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`
 - Lint and format: `uv run ruff check` and `uv run ruff format` (CI uses `ruff format --check`)
 - Type check (strict): `uv run mypy`
+- Module boundaries: `uv run lint-imports`
 
 Pre-commit runs the same checks as CI (`.github/workflows/backend.yml`). Install it once with `uv run --directory backend pre-commit install`.
 
@@ -36,6 +37,12 @@ Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`
 A Person-of-Interest OSINT platform. An analyst opens a case with a lawful basis and enters seed selectors (name, email, phone, username, location, org/ID, image). The platform runs connectors asynchronously, normalizes the results into a provenance-tracked property graph, scores each record against the subject to separate the subject from namesakes, keeps forensic evidence in WORM storage, and builds dossiers.
 
 Chosen stack: a monorepo holding a modular monolith, with one Python 3.12+ backend (FastAPI, Pydantic v2) that runs both the API and the Temporal workers, plus a static single-page app in `web/` (React 19, Vite, TanStack Router and Query, Tailwind v4, shadcn on Base UI, react-hook-form, Sigma.js for the graph). The SPA is served from a CDN on a different origin than the API, and loads its runtime settings from `config.json` (ADR-0005). Other pieces: Temporal for orchestration, PostgreSQL 17 with Apache AGE as the single store for case data and the graph, Redis cache, RustFS (self-hosted) or AWS S3 with Object Lock (ADR-0006), Playwright in ephemeral containers, and OpenSearch for adverse media. Deployment is Kubernetes/Helm, either single-tenant VPC or air-gapped. The reasons for these choices are in `docs/adr/`. Read the ADRs before changing any of them.
+
+**Module boundaries (ADR-0003):** the backend has one package per spec component under `backend/src/osint_poi/`: `identity`, `cases`, `seeds`, `orchestration`, `connectors`, `graph`, `entity_resolution`, `evidence` and `egress`.
+- A component's public interface is its package `__init__.py` and `__all__`. Everything else in it is a `_private` module.
+- Other components import only from the package, for example `from osint_poi.graph import GRAPH_NAME`, never from `osint_poi.graph._age`.
+- Components never import the composition root: `app`, `dependency_checks`, `readiness` or the migrations. `settings` is shared.
+- import-linter enforces these rules (`uv run lint-imports`, in pre-commit and CI). `tests/test_module_layout.py` fails if a component gains a public submodule.
 
 All connector HTTP goes through the single SDK egress client (ADR-0004). Connectors never build their own HTTP clients.
 

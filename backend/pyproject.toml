@@ -48,8 +48,48 @@ markers = [
 dev = [
     "boto3-stubs[s3]>=1.45.8",
     "httpx2>=2.18.2",
+    "import-linter>=2.18",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
+
+# Module boundaries (ADR-0003). Run: uv run lint-imports
+[tool.importlinter]
+root_package = "osint_poi"
+
+[[tool.importlinter.contracts]]
+name = "Components import each other only through their public package interface"
+type = "private_modules"
+packages_with_private_modules = ["osint_poi"]
+broken_contract_guidance = """
+A `_private` module was imported from outside its component. Import from the
+component's package instead (for example `from osint_poi.graph import ...`),
+and if what you need isn't exported there, add it to that package's __all__."""
+
+[[tool.importlinter.contracts]]
+name = "Components do not import the composition root"
+type = "forbidden"
+source_modules = [
+    "osint_poi.identity",
+    "osint_poi.cases",
+    "osint_poi.seeds",
+    "osint_poi.orchestration",
+    "osint_poi.connectors",
+    "osint_poi.graph",
+    "osint_poi.entity_resolution",
+    "osint_poi.evidence",
+    "osint_poi.egress",
+]
+forbidden_modules = [
+    "osint_poi.app",
+    "osint_poi.dependency_checks",
+    "osint_poi.readiness",
+    "osint_poi.migrations",
+    "osint_poi.migrations_runner",
+]
+broken_contract_guidance = """
+Components must not depend on the API app, readiness wiring or migrations:
+those wire components together, not the other way round. Move the shared
+piece into a component, or pass it in from the composition root."""

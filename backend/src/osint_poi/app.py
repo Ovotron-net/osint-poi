@@ -10,9 +10,7 @@ from pydantic import BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
 
 from osint_poi.dependency_checks import build_checks
-from osint_poi.orchestration.client import TemporalClientProvider
-from osint_poi.orchestration.ping import PingWorkflow
-from osint_poi.orchestration.worker import TASK_QUEUE
+from osint_poi.orchestration import TASK_QUEUE, PingWorkflow, TemporalClientProvider
 from osint_poi.readiness import Check, Readiness, check_readiness
 from osint_poi.settings import Settings
 

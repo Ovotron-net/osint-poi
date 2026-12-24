@@ -21,6 +21,12 @@ repos:
         language: system
         files: ^backend/
         pass_filenames: false
+      - id: lint-imports
+        name: import-linter module boundaries (backend)
+        entry: uv run --directory backend lint-imports
+        language: system
+        files: ^backend/
+        pass_filenames: false
       - id: pytest
         name: pytest (backend)
         entry: uv run --directory backend pytest -q

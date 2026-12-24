@@ -9,8 +9,7 @@ from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
 from osint_poi.app import create_app
-from osint_poi.orchestration.ping import PingWorkflow, ping
-from osint_poi.orchestration.worker import TASK_QUEUE, build_worker
+from osint_poi.orchestration import TASK_QUEUE, PingWorkflow, build_worker, ping
 from osint_poi.settings import Settings
 
 pytestmark = pytest.mark.anyio
