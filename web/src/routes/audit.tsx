@@ -204,8 +204,14 @@ function AuditFilters({
       actor_id: text("actor_id"),
       case_id: text("case_id"),
       action: text("action"),
-      occurred_from: localInputToIso(text("occurred_from") ?? ""),
-      occurred_to: localInputToIso(text("occurred_to") ?? ""),
+      occurred_from:
+        (text("occurred_from") ?? "") === isoToLocalInput(search.occurred_from)
+          ? search.occurred_from
+          : localInputToIso(text("occurred_from") ?? ""),
+      occurred_to:
+        (text("occurred_to") ?? "") === isoToLocalInput(search.occurred_to)
+          ? search.occurred_to
+          : localInputToIso(text("occurred_to") ?? ""),
     }
     onApply(
       Object.fromEntries(
