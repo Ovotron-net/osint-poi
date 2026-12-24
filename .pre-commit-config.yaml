@@ -5,21 +5,21 @@ repos:
     hooks:
       - id: ruff-check
         name: ruff check (backend)
-        entry: uv run --directory backend ruff check
+        entry: uv run --directory backend ruff check . ../scripts
         language: system
-        files: ^backend/
+        files: ^(backend|scripts)/
         pass_filenames: false
       - id: ruff-format
         name: ruff format --check (backend)
-        entry: uv run --directory backend ruff format --check
+        entry: uv run --directory backend ruff format --check . ../scripts
         language: system
-        files: ^backend/
+        files: ^(backend|scripts)/
         pass_filenames: false
       - id: mypy
         name: mypy (backend)
         entry: uv run --directory backend mypy
         language: system
-        files: ^backend/
+        files: ^(backend|scripts)/
         pass_filenames: false
       - id: lint-imports
         name: import-linter module boundaries (backend)
