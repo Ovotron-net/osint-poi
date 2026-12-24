@@ -10,7 +10,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from osint_poi.app import create_app
-from osint_poi.orchestration.worker import build_worker
+from osint_poi.orchestration import build_worker
 from osint_poi.settings import Settings
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]

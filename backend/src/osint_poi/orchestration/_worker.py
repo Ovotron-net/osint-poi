@@ -1,4 +1,4 @@
-"""Temporal worker process: ``uv run python -m osint_poi.orchestration.worker``."""
+"""Temporal worker: task queue, worker construction and the process entry point."""
 
 import asyncio
 import logging
@@ -6,7 +6,7 @@ import logging
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from osint_poi.orchestration.ping import PingWorkflow, ping
+from osint_poi.orchestration._ping import PingWorkflow, ping
 from osint_poi.settings import Settings
 
 TASK_QUEUE = "osint-poi"
@@ -28,7 +28,3 @@ async def run() -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     asyncio.run(run())
-
-
-if __name__ == "__main__":
-    main()
