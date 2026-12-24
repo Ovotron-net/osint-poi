@@ -4,15 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far only the backend walking skeleton exists. The frontend, local dependency stack and `just` recipes are still to come (#24–#28).
+Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton and the local dependency stack exist. The frontend and the `just` recipes are still to come (#23, #25–#28).
 
 ## Commands
+
+Local backing services (run from the repo root; needs Docker). These are Postgres + AGE, Temporal with its UI on http://127.0.0.1:8233, Redis, and RustFS (S3) with its console on http://127.0.0.1:9001. All ports bind to localhost only:
+
+- Start and wait until healthy: `docker compose up -d --wait`
+- Stop, keeping data: `docker compose down`
+- Reset all data: `docker compose down -v`
 
 Backend (run from `backend/`; uv manages Python and dependencies):
 
 - Install: `uv sync`
 - Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
-- All tests: `uv run pytest`
+- Unit tests (no containers needed): `uv run pytest`
+- Integration tests (start the backing services first): `uv run pytest -m integration`
+- Readiness of every dependency: `GET /health/ready`, which returns 503 if any dependency is down. Settings come from `OSINT_*` environment variables (see `backend/src/osint_poi/settings.py`); the defaults match the dev credentials in `compose.yaml`.
 - A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`
 - Lint and format: `uv run ruff check` and `uv run ruff format` (CI uses `ruff format --check`)
 - Type check (strict): `uv run mypy`
@@ -25,7 +33,7 @@ Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`
 
 A Person-of-Interest OSINT platform. An analyst opens a case with a lawful basis and enters seed selectors (name, email, phone, username, location, org/ID, image). The platform runs connectors asynchronously, normalizes the results into a provenance-tracked property graph, scores each record against the subject to separate the subject from namesakes, keeps forensic evidence in WORM storage, and builds dossiers.
 
-Chosen stack: a monorepo holding a modular monolith, with one Python 3.12+ backend (FastAPI, Pydantic v2) that runs both the API and the Temporal workers, plus a static single-page app in `web/` (React 19, Vite, TanStack Router and Query, Tailwind v4, shadcn on Base UI, react-hook-form, Sigma.js for the graph). The SPA is served from a CDN on a different origin than the API, and loads its runtime settings from `config.json` (ADR-0005). Other pieces: Temporal for orchestration, PostgreSQL 16+ with Apache AGE as the single store for case data and the graph, Redis cache, MinIO or S3 with Object Lock, Playwright in ephemeral containers, and OpenSearch for adverse media. Deployment is Kubernetes/Helm, either single-tenant VPC or air-gapped. The reasons for these choices are in `docs/adr/`. Read the ADRs before changing any of them.
+Chosen stack: a monorepo holding a modular monolith, with one Python 3.12+ backend (FastAPI, Pydantic v2) that runs both the API and the Temporal workers, plus a static single-page app in `web/` (React 19, Vite, TanStack Router and Query, Tailwind v4, shadcn on Base UI, react-hook-form, Sigma.js for the graph). The SPA is served from a CDN on a different origin than the API, and loads its runtime settings from `config.json` (ADR-0005). Other pieces: Temporal for orchestration, PostgreSQL 17 with Apache AGE as the single store for case data and the graph, Redis cache, RustFS (self-hosted) or AWS S3 with Object Lock (ADR-0006), Playwright in ephemeral containers, and OpenSearch for adverse media. Deployment is Kubernetes/Helm, either single-tenant VPC or air-gapped. The reasons for these choices are in `docs/adr/`. Read the ADRs before changing any of them.
 
 All connector HTTP goes through the single SDK egress client (ADR-0004). Connectors never build their own HTTP clients.
 
