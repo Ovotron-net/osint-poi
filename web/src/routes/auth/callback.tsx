@@ -10,8 +10,12 @@ import { Button } from "@/components/ui/button"
 export const Route = createFileRoute("/auth/callback")({
   beforeLoad: async ({ context }) => {
     const returnTo = await context.auth.completeSignIn()
-    throw redirect({ href: returnTo, replace: true })
+    // null: a silent renewal's hidden frame, already answered; show nothing.
+    if (returnTo !== null) {
+      throw redirect({ href: returnTo, replace: true })
+    }
   },
+  component: () => null,
   errorComponent: SignInFailed,
 })
 

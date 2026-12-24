@@ -5,7 +5,9 @@
  * a reload signs in again, which the identity provider's own session cookie
  * makes a quick round trip. Only the short-lived PKCE verifier and return path
  * sit in sessionStorage, and only while the browser is away at the provider.
- * Access tokens are renewed in the background with the refresh token.
+ * Access tokens are renewed in the background with the refresh token; when the
+ * provider issues none, oidc-client-ts renews through a hidden iframe that
+ * loads the callback route, which then only hands the response back.
  */
 import {
   InMemoryWebStorage,
@@ -31,8 +33,12 @@ export type Auth = {
   accessToken(): Promise<string | null>
   /** Leave for the identity provider, coming back to `returnTo` afterwards. */
   signIn(returnTo: string): Promise<void>
-  /** Finish the redirect flow on the callback page; returns where to go next. */
-  completeSignIn(): Promise<string>
+  /**
+   * Finish the flow on the callback page; returns where to go next, or null
+   * when this page is the hidden frame of a silent renewal, which has passed
+   * the response to the window that asked for it and should show nothing.
+   */
+  completeSignIn(): Promise<string | null>
   /** End the session at the identity provider too. */
   signOut(): Promise<void>
 }
@@ -82,7 +88,7 @@ function toSignedInUser(user: User): SignedInUser {
 
 export class OidcAuth implements Auth {
   private readonly manager: UserManager
-  private completing: Promise<string> | null = null
+  private completing: Promise<string | null> | null = null
 
   constructor(manager: UserManager) {
     this.manager = manager
@@ -113,14 +119,18 @@ export class OidcAuth implements Auth {
     })
   }
 
-  completeSignIn(): Promise<string> {
+  completeSignIn(): Promise<string | null> {
     // The authorization code is single-use: a second call would fail.
+    // signinCallback dispatches on the request that started the flow: a
+    // redirect sign-in is redeemed here, a silent renewal is handed back.
     this.completing ??= this.manager
-      .signinRedirectCallback()
+      .signinCallback()
       .then((user) =>
-        safeReturnTo(
-          (user.state as { returnTo?: unknown } | undefined)?.returnTo
-        )
+        user
+          ? safeReturnTo(
+              (user.state as { returnTo?: unknown } | undefined)?.returnTo
+            )
+          : null
       )
     return this.completing
   }
