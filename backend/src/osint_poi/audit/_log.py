@@ -17,6 +17,8 @@ class AuditAction(StrEnum):
     """What was done. One member per audited action, so the vocabulary is reviewable."""
 
     SYSTEM_PING = "system.ping"
+    AUDIT_READ = "audit.read"
+    """Someone read the audit log; details hold the filters they used."""
 
 
 @dataclass(frozen=True)
@@ -32,8 +34,42 @@ class AuditEvent:
     details: Mapping[str, object] = field(default_factory=dict)
 
 
+MAX_PAGE_SIZE = 200
+
+
+@dataclass(frozen=True)
+class AuditQuery:
+    """Which events to read: every filter given must match. Newest first."""
+
+    actor_id: str | None = None
+    case_id: uuid.UUID | None = None
+    action: str | None = None
+    occurred_from: datetime | None = None
+    """Inclusive."""
+    occurred_to: datetime | None = None
+    """Exclusive."""
+    before_seq: int | None = None
+    """Only events older than this; the previous page's `next_before_seq`."""
+    limit: int = 50
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.limit <= MAX_PAGE_SIZE:
+            raise ValueError(f"limit must be between 1 and {MAX_PAGE_SIZE}")
+
+
+@dataclass(frozen=True)
+class AuditPage:
+    events: list[AuditEvent]
+    next_before_seq: int | None
+    """Pass as `before_seq` for the next, older page; None on the last page."""
+
+
 class AuditWriteError(RuntimeError):
     """The event could not be recorded. Callers must not carry on with the action."""
+
+
+class AuditReadError(RuntimeError):
+    """The log could not be read."""
 
 
 _INSERT = """
@@ -48,11 +84,41 @@ _SELECT_AFTER = """
 """
 
 
+_COLUMNS = "seq, occurred_at, actor_id, case_id, action, host(ip_address) AS ip_address, details"
+
+# Each filter is a fixed fragment; only values travel as parameters.
+_FILTERS = {
+    "actor_id": "actor_id = %(actor_id)s",
+    "case_id": "case_id = %(case_id)s",
+    "action": "action = %(action)s",
+    "occurred_from": "occurred_at >= %(occurred_from)s",
+    "occurred_to": "occurred_at < %(occurred_to)s",
+    "before_seq": "seq < %(before_seq)s",
+}
+
+
+def _search_sql(query: AuditQuery) -> tuple[str, dict[str, object]]:
+    params: dict[str, object] = {
+        name: getattr(query, name) for name in _FILTERS if getattr(query, name) is not None
+    }
+    where = " AND ".join(_FILTERS[name] for name in params) or "TRUE"
+    # One row more than the page, to know whether an older page exists.
+    params["limit"] = query.limit + 1
+    sql = (
+        f"SELECT {_COLUMNS} FROM public.audit_events"  # noqa: S608 - fixed fragments only
+        f" WHERE {where} ORDER BY seq DESC LIMIT %(limit)s"
+    )
+    return sql, params
+
+
 class AuditLog:
     """The append-only audit log in Postgres.
 
     Record an event before carrying out the action it describes: if recording
     fails, AuditWriteError is raised and the action must not happen.
+
+    Auditors read every event (SEC-01), so `details` must not carry case
+    intelligence such as selector values or results: refer to them by ID.
     """
 
     def __init__(self, database_url: str, *, connect_timeout_seconds: int = 5) -> None:
@@ -88,6 +154,17 @@ class AuditLog:
         rows = await anyio.to_thread.run_sync(self._select_after, seq, limit)
         return [_event(row) for row in rows]
 
+    async def search(self, query: AuditQuery) -> AuditPage:
+        """One page of events matching `query`, newest first."""
+        sql, params = _search_sql(query)
+        try:
+            rows = await anyio.to_thread.run_sync(self._select, sql, params)
+        except psycopg.Error as exc:
+            raise AuditReadError("could not read the audit log") from exc
+        events = [_event(row) for row in rows[: query.limit]]
+        has_older = len(rows) > query.limit
+        return AuditPage(events=events, next_before_seq=events[-1].seq if has_older else None)
+
     def _connect(self) -> psycopg.Connection[dict[str, object]]:
         return psycopg.connect(
             self._database_url, connect_timeout=self._connect_timeout, row_factory=dict_row
@@ -101,8 +178,11 @@ class AuditLog:
         return row
 
     def _select_after(self, seq: int, limit: int) -> list[dict[str, object]]:
+        return self._select(_SELECT_AFTER, {"after": seq, "limit": limit})
+
+    def _select(self, sql: str, params: Mapping[str, object]) -> list[dict[str, object]]:
         with self._connect() as conn:
-            return conn.execute(_SELECT_AFTER, {"after": seq, "limit": limit}).fetchall()
+            return conn.execute(sql, params).fetchall()
 
 
 def _valid_ip_or_none(value: str | None) -> str | None:

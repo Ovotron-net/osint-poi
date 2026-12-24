@@ -2,15 +2,26 @@
 
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
-from osint_poi.audit import AuditAction, AuditLog, AuditWriteError
+from osint_poi.app import create_app
+from osint_poi.audit import (
+    AuditAction,
+    AuditEvent,
+    AuditLog,
+    AuditQuery,
+    AuditReadError,
+    AuditWriteError,
+)
 from osint_poi.migrations_runner import upgrade_to_head
 from osint_poi.settings import Settings
+from tests.auth_helpers import FakeIdentityProvider
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -185,3 +196,150 @@ async def test_record_raises_when_the_database_is_unreachable() -> None:
 
     with pytest.raises(AuditWriteError):
         await audit.record(actor_id="s", action=AuditAction.SYSTEM_PING, ip_address=None)
+
+
+# --- Searching the log (#40) ---
+
+
+async def _seed(audit: AuditLog) -> list[AuditEvent]:
+    """Five events: two actors, two cases, two actions."""
+    case_a, case_b = uuid.uuid4(), uuid.uuid4()
+    specs = [
+        ("alice", case_a, AuditAction.SYSTEM_PING),
+        ("bob", case_a, AuditAction.AUDIT_READ),
+        ("alice", None, AuditAction.AUDIT_READ),
+        ("alice", case_b, AuditAction.SYSTEM_PING),
+        ("bob", case_b, AuditAction.SYSTEM_PING),
+    ]
+    return [
+        await audit.record(actor_id=actor, action=action, ip_address=None, case_id=case)
+        for actor, case, action in specs
+    ]
+
+
+async def test_search_returns_newest_first(app_url: str) -> None:
+    audit = AuditLog(app_url)
+    events = await _seed(audit)
+
+    page = await audit.search(AuditQuery())
+
+    assert page.events == list(reversed(events))
+    assert page.next_before_seq is None
+
+
+@pytest.mark.parametrize(
+    ("make_query", "expected"),
+    [
+        pytest.param(lambda e: AuditQuery(actor_id="alice"), [3, 2, 0], id="actor"),
+        pytest.param(lambda e: AuditQuery(case_id=e[0].case_id), [1, 0], id="case"),
+        pytest.param(lambda e: AuditQuery(action="audit.read"), [2, 1], id="action"),
+    ],
+)
+async def test_search_filters_by_field(
+    app_url: str,
+    make_query: Callable[[list[AuditEvent]], AuditQuery],
+    expected: list[int],
+) -> None:
+    audit = AuditLog(app_url)
+    events = await _seed(audit)
+
+    page = await audit.search(make_query(events))
+
+    assert page.events == [events[i] for i in expected]
+
+
+async def test_search_combines_filters(app_url: str) -> None:
+    audit = AuditLog(app_url)
+    events = await _seed(audit)
+
+    page = await audit.search(AuditQuery(actor_id="bob", action="system.ping"))
+
+    assert page.events == [events[4]]
+
+
+async def test_search_filters_by_time_range_from_inclusive_to_exclusive(
+    migrated_url: str, app_url: str
+) -> None:
+    # occurred_at comes from the database clock; only the table owner may
+    # choose it, as here, because the test needs distinct times.
+    with psycopg.connect(migrated_url, autocommit=True) as conn:
+        for day in (1, 2, 3):
+            conn.execute(
+                "INSERT INTO audit_events (actor_id, action, occurred_at)"
+                " VALUES ('alice', 'system.ping', %s)",
+                (datetime(2026, 12, day, 12, tzinfo=UTC),),
+            )
+    audit = AuditLog(app_url)
+
+    page = await audit.search(
+        AuditQuery(
+            occurred_from=datetime(2026, 12, 2, 12, tzinfo=UTC),
+            occurred_to=datetime(2026, 12, 3, 12, tzinfo=UTC),
+        )
+    )
+
+    assert [e.occurred_at for e in page.events] == [datetime(2026, 12, 2, 12, tzinfo=UTC)]
+
+
+async def test_search_pages_with_a_seq_cursor(app_url: str) -> None:
+    audit = AuditLog(app_url)
+    events = await _seed(audit)
+
+    first = await audit.search(AuditQuery(limit=2))
+    # A new event between pages must not shift the older pages.
+    await audit.record(actor_id="carol", action=AuditAction.SYSTEM_PING, ip_address=None)
+    second = await audit.search(AuditQuery(limit=2, before_seq=first.next_before_seq))
+    third = await audit.search(AuditQuery(limit=2, before_seq=second.next_before_seq))
+
+    assert first.events == [events[4], events[3]]
+    assert second.events == [events[2], events[1]]
+    assert third.events == [events[0]]
+    assert third.next_before_seq is None
+
+
+async def test_search_has_no_next_page_when_the_last_page_is_exactly_full(app_url: str) -> None:
+    audit = AuditLog(app_url)
+    await _seed(audit)
+
+    page = await audit.search(AuditQuery(limit=5))
+
+    assert len(page.events) == 5
+    assert page.next_before_seq is None
+
+
+async def test_search_raises_when_the_database_is_unreachable() -> None:
+    audit = AuditLog("postgresql://nobody:x@127.0.0.1:1/none", connect_timeout_seconds=1)
+
+    with pytest.raises(AuditReadError):
+        await audit.search(AuditQuery())
+
+
+async def test_api_pages_through_filtered_events_and_audits_each_read(app_url: str) -> None:
+    audit = AuditLog(app_url)
+    events = await _seed(audit)
+    idp = FakeIdentityProvider()
+    app = create_app(settings=Settings(), checks={}, token_verifier=idp.verifier(), audit_log=audit)
+    headers = idp.headers(sub="auditor-1", groups=["auditors"])
+    case = events[0].case_id
+    assert case is not None
+
+    with TestClient(app) as client:
+        first = client.get(
+            "/audit/events", params={"case_id": str(case), "limit": 2}, headers=headers
+        ).json()
+        second = client.get(
+            "/audit/events",
+            params={"case_id": str(case), "limit": 2, "before_seq": first["next_before_seq"]},
+            headers=headers,
+        ).json()
+
+    # The first read files itself under the case, so it is the newest match.
+    assert [e["action"] for e in first["events"]] == ["audit.read", "audit.read"]
+    assert first["events"][1]["seq"] == events[1].seq
+    assert [e["seq"] for e in second["events"]] == [events[0].seq]
+    assert second["next_before_seq"] is None
+    reads = (await audit.search(AuditQuery(action="audit.read", actor_id="auditor-1"))).events
+    assert [r.details for r in reversed(reads)] == [
+        {"filters": {"case_id": str(case)}, "limit": 2},
+        {"filters": {"case_id": str(case)}, "limit": 2, "before_seq": first["next_before_seq"]},
+    ]

@@ -1,10 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query"
 import {
   createRootRouteWithContext,
+  Link,
   Outlet,
   useLocation,
 } from "@tanstack/react-router"
 
+import { MainNav } from "@/components/main-nav"
 import { UserMenu } from "@/components/user-menu"
 import type { RuntimeConfig } from "@/config"
 import { CALLBACK_PATH, ensureSignedIn, type Auth } from "@/lib/auth"
@@ -29,9 +31,15 @@ function RootLayout() {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="flex items-center gap-4 border-b px-6 py-3">
-        <div className="flex-1">
-          <span className="font-medium">osint-poi</span>
-          <span className="text-muted-foreground"> · Analyst workspace</span>
+        <div className="flex flex-1 items-center gap-6">
+          <Link to="/" className="font-medium">
+            osint-poi
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              · Analyst workspace
+            </span>
+          </Link>
+          {user && <MainNav user={user} />}
         </div>
         {user && <UserMenu user={user} />}
       </header>
