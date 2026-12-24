@@ -4,7 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-This repo has not been built yet. It holds only a README and the engineering spec at `docs/osint_platform_technical_specification.md`, which is the source of truth for what gets built. There are no build, lint or test commands yet. When the first code lands, add those commands here (including how to run a single test) and remove this note.
+Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far only the backend walking skeleton exists. The frontend, local dependency stack and `just` recipes are still to come (#24–#28).
+
+## Commands
+
+Backend (run from `backend/`; uv manages Python and dependencies):
+
+- Install: `uv sync`
+- Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
+- All tests: `uv run pytest`
+- A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`
+- Lint and format: `uv run ruff check` and `uv run ruff format` (CI uses `ruff format --check`)
+- Type check (strict): `uv run mypy`
+
+Pre-commit runs the same checks as CI (`.github/workflows/backend.yml`). Install it once with `uv run --directory backend pre-commit install`.
 
 Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`, `TR-FOR-*`, `TR-UI-*`, `SEC-*`). Cite these IDs in code comments, commits and PRs when work implements one.
 
