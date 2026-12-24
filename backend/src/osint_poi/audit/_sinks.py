@@ -89,6 +89,8 @@ class WebhookSink:
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("the audit webhook URL must be an http(s) URL")
         self._url = url
+        if not secret.get_secret_value():
+            raise ValueError("the audit webhook secret must not be empty")
         self._secret = secret
         self._timeout = timeout_seconds
         # Only this goes into messages: the path or query may hold a token.
