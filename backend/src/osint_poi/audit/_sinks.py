@@ -121,7 +121,7 @@ class WebhookSink:
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except Exception as exc:
             reason = type(getattr(exc, "reason", exc)).__name__
             raise SinkError(f"webhook at {self._where} unreachable ({reason})") from None
         if not 200 <= status < 300:
