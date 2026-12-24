@@ -109,6 +109,19 @@ describe("app shell", () => {
     expect(router.state.location.href).toBe("/?from=callback")
   })
 
+  it("stays put on the callback when it is answering a silent renewal", async () => {
+    stubApi({})
+    const auth = fakeAuth(null)
+    auth.completeSignIn.mockResolvedValue(null)
+
+    const router = renderApp(auth, "/auth/callback?code=c&state=s")
+
+    await vi.waitFor(() => expect(auth.completeSignIn).toHaveBeenCalledOnce())
+    expect(router.state.location.pathname).toBe("/auth/callback")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(auth.signIn).not.toHaveBeenCalled()
+  })
+
   it("explains a failed callback and offers to try again", async () => {
     stubApi({})
     const auth = fakeAuth(null)

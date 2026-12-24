@@ -8,7 +8,7 @@ export function fakeAuth(user: SignedInUser | null, token = "test-token") {
     currentUser: vi.fn(async () => user),
     accessToken: vi.fn(async () => (user ? token : null)),
     signIn: vi.fn(async (_returnTo: string) => {}),
-    completeSignIn: vi.fn(async () => "/"),
+    completeSignIn: vi.fn(async (): Promise<string | null> => "/"),
     signOut: vi.fn(async () => {}),
   } satisfies Auth
 }

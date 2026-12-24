@@ -1,4 +1,4 @@
-import { User } from "oidc-client-ts"
+import { SigninState, User } from "oidc-client-ts"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -20,6 +20,10 @@ describe("safeReturnTo", () => {
     ["https://evil.test/", "/"],
     ["//evil.test/", "/"],
     ["/\\evil.test", "/"],
+    // URL parsing drops tabs and newlines, turning these into //evil.test
+    ["/\t/evil.test/", "/"],
+    ["/\n\\evil.test/", "/"],
+    ["/\r//evil.test/", "/"],
     ["javascript:alert(1)", "/"],
     [`${CALLBACK_PATH}?code=x`, "/"],
     [undefined, "/"],
@@ -137,8 +141,30 @@ describe("OidcAuth", () => {
     expect(redirect).toHaveBeenCalledWith({ state: { returnTo: "/" } })
   })
 
+  /** Puts the browser on the callback URL for a request of `requestType`. */
+  async function arriveAtCallback(
+    manager: ReturnType<typeof createUserManager>,
+    requestType: "si:r" | "si:s"
+  ) {
+    const state = await SigninState.create({
+      request_type: requestType,
+      authority: OIDC.authority,
+      client_id: OIDC.clientId,
+      redirect_uri: `http://app.test${CALLBACK_PATH}`,
+      scope: "openid",
+      code_verifier: true,
+    })
+    await manager.settings.stateStore.set(state.id, state.toStorageString())
+    window.history.replaceState(
+      null,
+      "",
+      `${CALLBACK_PATH}?code=c&state=${state.id}`
+    )
+  }
+
   it("finishes sign-in once, even if asked twice, and returns the saved path", async () => {
     const manager = createUserManager(OIDC, "http://app.test")
+    await arriveAtCallback(manager, "si:r")
     const callback = vi
       .spyOn(manager, "signinRedirectCallback")
       .mockResolvedValue(storedUser({ userState: { returnTo: "/cases/7" } }))
@@ -152,6 +178,21 @@ describe("OidcAuth", () => {
     expect(first).toBe("/cases/7")
     expect(second).toBe("/cases/7")
     expect(callback).toHaveBeenCalledTimes(1)
+  })
+
+  it("hands a silent renewal's response to the waiting window instead of redeeming it", async () => {
+    // Without a refresh token, renewal loads the callback in a hidden iframe;
+    // the window that started it must receive the code (SEC-01).
+    const manager = createUserManager(OIDC, "http://app.test")
+    await arriveAtCallback(manager, "si:s")
+    const silent = vi
+      .spyOn(manager, "signinSilentCallback")
+      .mockResolvedValue(undefined)
+    const redirect = vi.spyOn(manager, "signinRedirectCallback")
+
+    expect(await new OidcAuth(manager).completeSignIn()).toBeNull()
+    expect(silent).toHaveBeenCalledOnce()
+    expect(redirect).not.toHaveBeenCalled()
   })
 
   it("signs out at the identity provider with the ID token as hint", async () => {
