@@ -101,7 +101,17 @@ function AuditLog() {
         onClear={() => filterBy({})}
       />
       {events.isError ? (
-        <p role="alert">{errorMessage(events.error)}</p>
+        <div className="flex flex-col gap-2">
+          <p role="alert">{errorMessage(events.error)}</p>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={events.isFetching}
+            onClick={() => void events.refetch()}
+          >
+            Refresh
+          </Button>
+        </div>
       ) : events.data === undefined ? (
         <p className="text-muted-foreground">Loading…</p>
       ) : (
