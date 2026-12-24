@@ -44,6 +44,7 @@ export type Auth = {
 export function safeReturnTo(value: unknown): string {
   if (
     typeof value !== "string" ||
+    /[\t\r\n]/.test(value) ||
     !value.startsWith("/") ||
     value.startsWith("//") ||
     value.startsWith("/\\") ||
