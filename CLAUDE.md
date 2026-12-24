@@ -12,7 +12,11 @@ Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`
 
 A Person-of-Interest OSINT platform. An analyst opens a case with a lawful basis and enters seed selectors (name, email, phone, username, location, org/ID, image). The platform runs connectors asynchronously, normalizes the results into a provenance-tracked property graph, scores each record against the subject to separate the subject from namesakes, keeps forensic evidence in WORM storage, and builds dossiers.
 
-Baseline stack (spec §7, and substitutes are allowed): Python 3.12+ with FastAPI and Pydantic v2, Temporal or Celery for DAG orchestration, Playwright for headless capture, PostgreSQL 16+, Neo4j or Postgres + Apache AGE, OpenSearch, MinIO or S3 with Object Lock, Redis cache, and a React/TypeScript frontend using Cytoscape.js or Sigma.js. Deployment is Kubernetes/Helm, either single-tenant VPC or air-gapped.
+Chosen stack: a monorepo holding a modular monolith, with one Python 3.12+ backend (FastAPI, Pydantic v2) that runs both the API and the Temporal workers, plus a React/TypeScript frontend in `web/` using Sigma.js for the graph. Other pieces: Temporal for orchestration, PostgreSQL 16+ with Apache AGE as the single store for case data and the graph, Redis cache, MinIO or S3 with Object Lock, Playwright in ephemeral containers, and OpenSearch for adverse media. Deployment is Kubernetes/Helm, either single-tenant VPC or air-gapped. The reasons for these choices are in `docs/adr/`. Read the ADRs before changing any of them.
+
+All connector HTTP goes through the single SDK egress client (ADR-0004). Connectors never build their own HTTP clients.
+
+The roadmap is tracked as epics in GitHub Issues under the "Roadmap: POI OSINT platform" parent issue, with labels `epic` and `phase-N`. Break an epic into tickets with `/to-tickets` before starting work on it.
 
 ## Architectural invariants (these span components and are easy to break)
 
