@@ -13,6 +13,7 @@ import pytest
 
 COMPONENTS = [
     "identity",
+    "audit",
     "cases",
     "seeds",
     "orchestration",

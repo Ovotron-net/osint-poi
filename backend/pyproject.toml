@@ -74,6 +74,7 @@ name = "Components do not import the composition root"
 type = "forbidden"
 source_modules = [
     "osint_poi.identity",
+    "osint_poi.audit",
     "osint_poi.cases",
     "osint_poi.seeds",
     "osint_poi.orchestration",
@@ -101,6 +102,7 @@ type = "forbidden"
 source_modules = ["osint_poi.settings"]
 forbidden_modules = [
     "osint_poi.identity",
+    "osint_poi.audit",
     "osint_poi.cases",
     "osint_poi.seeds",
     "osint_poi.orchestration",

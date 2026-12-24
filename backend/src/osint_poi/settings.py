@@ -11,7 +11,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OSINT_", extra="ignore")
 
-    database_url: SecretStr = SecretStr("postgresql://osint:osint-dev@127.0.0.1:5432/osint")
+    database_url: SecretStr = SecretStr("postgresql://osint_api:osint-dev-api@127.0.0.1:5432/osint")
+    """The application's login: a member of the least-privilege `osint_app` role (SEC-05)."""
+    migrations_database_url: SecretStr = SecretStr(
+        "postgresql://osint:osint-dev@127.0.0.1:5432/osint"
+    )
+    """The schema owner's login, used only to run migrations."""
     temporal_address: str = "127.0.0.1:7233"
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
     s3_endpoint_url: str = "http://127.0.0.1:9000"

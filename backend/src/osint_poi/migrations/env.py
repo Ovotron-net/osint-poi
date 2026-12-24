@@ -8,7 +8,7 @@ from osint_poi.settings import Settings
 
 config = context.config
 database_url: str = (
-    config.attributes.get("database_url") or Settings().database_url.get_secret_value()
+    config.attributes.get("database_url") or Settings().migrations_database_url.get_secret_value()
 )
 # Use the psycopg 3 driver (already a dependency) rather than psycopg2.
 url = make_url(database_url).set(drivername="postgresql+psycopg")

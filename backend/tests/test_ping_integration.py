@@ -5,6 +5,8 @@ import urllib.request
 from collections.abc import AsyncIterator
 
 import httpx2
+import jwt
+import psycopg
 import pytest
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -58,3 +60,13 @@ async def test_ping_runs_on_compose_temporal_and_shows_in_ui(
     with urllib.request.urlopen(url, timeout=10) as ui:  # noqa: S310 (fixed local URL)
         run = json.load(ui)
     assert run["workflowExecutionInfo"]["status"] == "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+
+    # SEC-05: the dispatch is in the audit log, read back with the app's own login.
+    caller = jwt.decode(token, options={"verify_signature": False})["sub"]
+    with psycopg.connect(Settings().database_url.get_secret_value()) as conn:
+        rows = conn.execute(
+            "SELECT actor_id, action, host(ip_address) FROM audit_events"
+            " WHERE details->>'workflow_id' = %s",
+            (body["workflow_id"],),
+        ).fetchall()
+    assert rows == [(caller, "system.ping", "127.0.0.1")]

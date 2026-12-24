@@ -6,12 +6,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
 
+from osint_poi.audit import AuditAction, AuditLog, AuditWriteError
 from osint_poi.dependency_checks import build_checks
 from osint_poi.identity import (
     AuthenticationError,
@@ -55,11 +56,23 @@ class PingResponse(BaseModel):
     result: str
 
 
+def client_ip(request: Request) -> str | None:
+    """The peer address of the request.
+
+    Behind a reverse proxy, run uvicorn with --proxy-headers and
+    --forwarded-allow-ips set to the proxy's address, so this is the client's
+    address rather than the proxy's. X-Forwarded-For is never read here: any
+    caller could set it.
+    """
+    return request.client.host if request.client else None
+
+
 def create_app(
     settings: Settings | None = None,
     checks: Mapping[str, Check] | None = None,
     temporal_client: Client | None = None,
     token_verifier: TokenVerifier | None = None,
+    audit_log: AuditLog | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     readiness_checks = build_checks(settings) if checks is None else checks
@@ -72,6 +85,7 @@ def create_app(
         roles_claim=settings.oidc_roles_claim,
         role_mapping=parse_role_mapping(settings.oidc_role_mapping),
     )
+    audit = audit_log or AuditLog(settings.database_url.get_secret_value())
     bearer = HTTPBearer(auto_error=False)
 
     async def current_principal(
@@ -164,6 +178,7 @@ def create_app(
     )
     async def ping(
         request: PingRequest,
+        http_request: Request,
         principal: Annotated[Principal, Depends(require(Permission.SYSTEM_DIAGNOSE))],
     ) -> PingResponse:
         """Run the ping workflow and return its result (ADR-0001 wiring check)."""
@@ -174,6 +189,20 @@ def create_app(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Temporal unreachable"
             ) from exc
         workflow_id = f"ping-{uuid.uuid4()}"
+        # SEC-05: the dispatch is recorded before it happens, and does not
+        # happen if it cannot be recorded.
+        try:
+            await audit.record(
+                actor_id=principal.subject,
+                action=AuditAction.SYSTEM_PING,
+                ip_address=client_ip(http_request),
+                details={"workflow_id": workflow_id},
+            )
+        except AuditWriteError as exc:
+            logger.exception("audit write failed; ping not dispatched")
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
+            ) from exc
         try:
             result = await client.execute_workflow(
                 PingWorkflow.run,
