@@ -24,7 +24,7 @@ export function UserMenu({ user }: { user: SignedInUser }) {
     <div className="flex items-center gap-3 text-sm">
       <span>{me.data?.name ?? user.displayName}</span>
       {me.isError ? (
-        <Badge variant="destructive">Session rejected</Badge>
+        <Badge variant="destructive">User details unavailable</Badge>
       ) : me.data === undefined ? null : me.data.roles.length === 0 ? (
         <Badge variant="outline">No role</Badge>
       ) : (
