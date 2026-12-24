@@ -34,7 +34,7 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "PT", "ANN"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "../scripts"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

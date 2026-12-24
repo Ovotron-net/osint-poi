@@ -1,0 +1,2 @@
+# Lint scripts/ with the backend's ruff settings.
+extend = "../backend/pyproject.toml"

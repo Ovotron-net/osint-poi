@@ -4,40 +4,43 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far these exist: the backend walking skeleton with enforced module boundaries, the local dependency stack, database migrations (with the AGE graph), the Temporal worker with a ping workflow, and the frontend skeleton in `web/`. The `just` recipes are still to come (#28).
+Epic #2 (repo skeleton and local dev environment) is done: the FastAPI backend with enforced module boundaries, database migrations with the AGE graph, the Temporal worker with a ping workflow, the web app skeleton, CI and the `just` recipes below. Feature work starts with the Phase 0/1 epics. The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built.
 
 ## Commands
 
-Local backing services (run from the repo root; needs Docker). These are Postgres + AGE, Temporal with its UI on http://127.0.0.1:8233, Redis, and RustFS (S3) with its console on http://127.0.0.1:9001. All ports bind to localhost only:
+Prerequisites: Docker, [uv](https://docs.astral.sh/uv/), Node 26 with pnpm (the pnpm version is pinned in `web/package.json`), and `just` (`uv tool install rust-just`, or any method from https://just.systems).
 
-- Start and wait until healthy: `docker compose up -d --wait`
-- Stop, keeping data: `docker compose down`
-- Reset all data: `docker compose down -v`
+From a fresh clone, at the repo root:
 
-Backend (run from `backend/`; uv manages Python and dependencies):
+1. `just install`: backend and web dependencies, plus the pre-commit hook.
+2. `just dev`: starts the backing services, applies migrations, then runs the API (http://127.0.0.1:8000), the Temporal worker and the web app (http://127.0.0.1:5173) in one terminal, each line prefixed with its process name. Ctrl-C stops all three, and so does any one of them crashing. The web page should show the API as Healthy.
 
-- Install: `uv sync`
-- Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
-- Run the Temporal worker (separate process; needs the backing services): `uv run python -m osint_poi.orchestration`. Check the wiring with `POST /orchestration/ping` and `{"message": "hi"}`; the run shows in the Temporal UI. The API returns 504 after 30 s if no worker is running.
-- Unit tests (no containers needed; Temporal workflow tests download Temporal's test server on first run): `uv run pytest`
-- Integration tests (start the backing services first): `uv run pytest -m integration`
-- Apply database migrations (backing services must be running): `uv run alembic upgrade head`. Create a new one with `uv run alembic revision -m "describe change"`. Migrations live in `backend/src/osint_poi/migrations/versions/`. Migration tests run against a throwaway database, never the dev one.
-- Readiness of every dependency: `GET /health/ready`, which returns 503 if any dependency is down. Settings come from `OSINT_*` environment variables (see `backend/src/osint_poi/settings.py`); the defaults match the dev credentials in `compose.yaml`.
-- A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`
-- Lint and format: `uv run ruff check` and `uv run ruff format` (CI uses `ruff format --check`)
-- Type check (strict): `uv run mypy`
-- Module boundaries: `uv run lint-imports`
+Run `just` to list every recipe. Day to day:
 
-Frontend (run from `web/`; Node 26 and pnpm, version pinned in `package.json`):
+- `just check`: lint, format check, type checks and unit tests for backend and web (what CI's checks job runs, minus integration tests and the web build).
+- `just test`, `just lint`, `just typecheck`, `just fmt` (formats in place).
+- `just test-integration`: backend integration tests; starts the backing services and migrates first.
+- `just api`, `just worker`, `just web`: run one process on its own.
+- `just deps`, `just down`, `just reset`: start the backing services, stop them keeping data, or stop them and delete all data (asks first). `just migrate` applies migrations.
 
-- Install: `pnpm install`
-- Dev server on http://127.0.0.1:5173 (start the API too): `pnpm dev`. The page reads the API address from `public/config.json` at startup, never from build-time variables (ADR-0005). The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
-- Tests: `pnpm test:run`, or watch mode with `pnpm test`. A single file: `pnpm test:run src/config.test.ts`
-- Lint (oxlint, config in `.oxlintrc.json`), format check, type check: `pnpm lint`, `pnpm format:check` (`pnpm format` to fix), `pnpm typecheck`
-- Static build into `dist/`: `pnpm build`
+The backing services are Postgres + AGE, Temporal (UI on http://127.0.0.1:8233), Redis, and RustFS (S3, console on http://127.0.0.1:9001), defined in `compose.yaml`. All ports bind to localhost only. `just dev` launches the three processes through `scripts/dev.py`.
+
+Backend (`backend/`; uv manages Python and dependencies). Run these from `backend/`:
+
+- A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`. Unit tests need no containers; Temporal workflow tests download Temporal's test server on first run. Integration tests are marked `integration` and skipped unless you pass `-m integration`.
+- New migration: `uv run alembic revision -m "describe change"`. Migrations live in `backend/src/osint_poi/migrations/versions/`. Migration tests run against a throwaway database, never the dev one.
+- Module boundaries: `uv run lint-imports` (part of `just lint`).
+- Settings come from `OSINT_*` environment variables (see `backend/src/osint_poi/settings.py`); the defaults match the dev credentials in `compose.yaml`. `GET /health/ready` reports every dependency and returns 503 if any is down. `POST /orchestration/ping` with `{"message": "hi"}` runs a workflow through the worker (visible in the Temporal UI) and returns 504 after 30 s if no worker is running.
+
+Frontend (`web/`). Run these from `web/`:
+
+- A single test file: `pnpm test:run src/config.test.ts`; watch mode: `pnpm test`.
+- Static build into `dist/`: `pnpm build`.
+- The page reads the API address from `public/config.json` at startup, never from build-time variables (ADR-0005). The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
+- Lint is oxlint (config in `.oxlintrc.json`); formatting is Prettier.
 - Add a shadcn component (Base UI flavour): `pnpm exec shadcn add <name>`. Routes are files in `src/routes/`; the TanStack Router plugin regenerates `src/routeTree.gen.ts`, which is committed.
 
-Pre-commit runs the same checks as CI (`.github/workflows/backend.yml` and `web.yml`). Install it once with `uv run --directory backend pre-commit install`.
+Pre-commit runs the same checks as CI (`.github/workflows/backend.yml` and `web.yml`); `just install` sets it up.
 
 Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`, `TR-FOR-*`, `TR-UI-*`, `SEC-*`). Cite these IDs in code comments, commits and PRs when work implements one.
 
