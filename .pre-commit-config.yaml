@@ -1,0 +1,29 @@
+# Mirrors .github/workflows/backend.yml. Install with:
+#   uv run --directory backend pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (backend)
+        entry: uv run --directory backend ruff check
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format --check (backend)
+        entry: uv run --directory backend ruff format --check
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: mypy
+        name: mypy (backend)
+        entry: uv run --directory backend mypy
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: pytest
+        name: pytest (backend)
+        entry: uv run --directory backend pytest -q
+        language: system
+        files: ^backend/
+        pass_filenames: false
