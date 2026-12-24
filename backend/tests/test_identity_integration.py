@@ -23,6 +23,40 @@ def test_dev_users_sign_in_with_totp_and_reach_me(username: str) -> None:
     assert response.json()["username"] == username
 
 
+@pytest.mark.parametrize(
+    ("username", "role"),
+    [
+        ("analyst", "analyst"),
+        ("reviewer", "reviewer_lead"),
+        ("auditor", "auditor_dpo"),
+        ("admin", "admin"),
+    ],
+)
+def test_dev_users_get_their_role_from_keycloak_groups(username: str, role: str) -> None:
+    token = keycloak_token(username)
+
+    body = (
+        TestClient(create_app(checks={}))
+        .get("/me", headers={"Authorization": f"Bearer {token}"})
+        .json()
+    )
+
+    assert body["roles"] == [role]
+
+
+def test_only_admin_may_run_the_ping() -> None:
+    client = TestClient(create_app(checks={}))
+    token = keycloak_token("analyst")
+
+    response = client.post(
+        "/orchestration/ping",
+        json={"message": "x"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 403
+
+
 def test_keycloak_refuses_sign_in_without_the_second_factor() -> None:
     with pytest.raises(urllib.error.HTTPError) as excinfo:
         keycloak_token("analyst", with_totp=False)

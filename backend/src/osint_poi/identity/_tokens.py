@@ -9,13 +9,15 @@ import json
 import logging
 import threading
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import anyio.to_thread
 import jwt
 from jwt.algorithms import AllowedPublicKeys
+
+from osint_poi.identity._permissions import Permission, Role, permissions_for, roles_from_claim
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,11 @@ class Principal:
     name: str | None
     email: str | None
     amr: tuple[str, ...]
+    roles: frozenset[Role]
+
+    @property
+    def permissions(self) -> frozenset[Permission]:
+        return permissions_for(self.roles)
 
 
 class TokenVerifier:
@@ -56,11 +63,15 @@ class TokenVerifier:
         audience: str,
         mfa_amr: Sequence[str],
         key_resolver: KeyResolver,
+        roles_claim: str,
+        role_mapping: Mapping[str, Role],
     ) -> None:
         self._issuer = issuer
         self._audience = audience
         self._mfa_amr = frozenset(mfa_amr)
         self._resolve_key = key_resolver
+        self._roles_claim = roles_claim
+        self._role_mapping = dict(role_mapping)
 
     async def verify(self, token: str) -> Principal:
         try:
@@ -99,6 +110,7 @@ class TokenVerifier:
             name=claims.get("name"),
             email=claims.get("email"),
             amr=tuple(str(method) for method in amr),
+            roles=roles_from_claim(claims.get(self._roles_claim), self._role_mapping),
         )
 
 
