@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton, the local dependency stack and database migrations (with the AGE graph) exist. The frontend and the `just` recipes are still to come (#23, #26–#28).
+Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton, the local dependency stack and database migrations (with the AGE graph) and the Temporal worker with a ping workflow exist. The frontend and the `just` recipes are still to come (#23, #27, #28).
 
 ## Commands
 
@@ -18,7 +18,8 @@ Backend (run from `backend/`; uv manages Python and dependencies):
 
 - Install: `uv sync`
 - Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
-- Unit tests (no containers needed): `uv run pytest`
+- Run the Temporal worker (separate process; needs the backing services): `uv run python -m osint_poi.orchestration.worker`. Check the wiring with `POST /orchestration/ping` and `{"message": "hi"}`; the run shows in the Temporal UI. The API returns 504 after 30 s if no worker is running.
+- Unit tests (no containers needed; Temporal workflow tests download Temporal's test server on first run): `uv run pytest`
 - Integration tests (start the backing services first): `uv run pytest -m integration`
 - Apply database migrations (backing services must be running): `uv run alembic upgrade head`. Create a new one with `uv run alembic revision -m "describe change"`. Migrations live in `backend/src/osint_poi/migrations/versions/`. Migration tests run against a throwaway database, never the dev one.
 - Readiness of every dependency: `GET /health/ready`, which returns 503 if any dependency is down. Settings come from `OSINT_*` environment variables (see `backend/src/osint_poi/settings.py`); the defaults match the dev credentials in `compose.yaml`.

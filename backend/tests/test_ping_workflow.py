@@ -1,0 +1,63 @@
+"""Ping workflow, activity and API endpoint on Temporal's test environment (ADR-0001)."""
+
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx2
+import pytest
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
+from temporalio.worker import Worker
+
+from osint_poi.app import create_app
+from osint_poi.orchestration.ping import PingWorkflow, ping
+from osint_poi.orchestration.worker import TASK_QUEUE, build_worker
+from osint_poi.settings import Settings
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        yield env
+
+
+@pytest.fixture
+async def worker(env: WorkflowEnvironment) -> AsyncIterator[Worker]:
+    async with build_worker(env.client) as worker:
+        yield worker
+
+
+async def test_ping_activity_answers_pong() -> None:
+    result = await ActivityEnvironment().run(ping, "hello")
+
+    assert result == "pong: hello"
+
+
+async def test_ping_workflow_returns_activity_result(
+    env: WorkflowEnvironment, worker: Worker
+) -> None:
+    result = await env.client.execute_workflow(
+        PingWorkflow.run, "hello", id=f"ping-{uuid.uuid4()}", task_queue=TASK_QUEUE
+    )
+
+    assert result == "pong: hello"
+
+
+async def test_ping_endpoint_starts_workflow_and_returns_result(
+    env: WorkflowEnvironment, worker: Worker
+) -> None:
+    app = create_app(settings=Settings(), checks={}, temporal_client=env.client)
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
+        response = await http.post("/orchestration/ping", json={"message": "hello"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "pong: hello"
+    assert body["workflow_id"].startswith("ping-")
