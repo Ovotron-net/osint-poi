@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from typing import Annotated, Literal
 
@@ -17,8 +17,12 @@ from osint_poi.identity import (
     AuthenticationError,
     MfaRequiredError,
     OidcDiscoveryKeyResolver,
+    Permission,
+    PermissionDeniedError,
     Principal,
     TokenVerifier,
+    authorize,
+    parse_role_mapping,
 )
 from osint_poi.orchestration import TASK_QUEUE, PingWorkflow, TemporalClientProvider
 from osint_poi.readiness import Check, Readiness, check_readiness
@@ -38,6 +42,8 @@ class Me(BaseModel):
     username: str | None
     name: str | None
     email: str | None
+    roles: list[str]
+    permissions: list[str]
 
 
 class PingRequest(BaseModel):
@@ -63,6 +69,8 @@ def create_app(
         audience=settings.oidc_audience,
         mfa_amr=settings.oidc_mfa_amr,
         key_resolver=OidcDiscoveryKeyResolver(settings.oidc_issuer),
+        roles_claim=settings.oidc_roles_claim,
+        role_mapping=parse_role_mapping(settings.oidc_role_mapping),
     )
     bearer = HTTPBearer(auto_error=False)
 
@@ -99,6 +107,18 @@ def create_app(
 
     CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
 
+    def require(permission: Permission) -> Callable[[Principal], Awaitable[Principal]]:
+        """Dependency: the caller, if they hold `permission` (SEC-01). 403 otherwise."""
+
+        async def check(principal: CurrentPrincipal) -> Principal:
+            try:
+                authorize(principal, permission)
+            except PermissionDeniedError as exc:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+            return principal
+
+        return check
+
     app = FastAPI(title="osint-poi")
     # The SPA is served from its own origin (ADR-0005). Auth uses bearer tokens,
     # not cookies, so credentials mode stays off.
@@ -131,10 +151,21 @@ def create_app(
             username=principal.username,
             name=principal.name,
             email=principal.email,
+            roles=sorted(principal.roles),
+            permissions=sorted(principal.permissions),
         )
 
-    @app.post("/orchestration/ping", responses={401: {"description": "Not authenticated"}})
-    async def ping(request: PingRequest, principal: CurrentPrincipal) -> PingResponse:
+    @app.post(
+        "/orchestration/ping",
+        responses={
+            401: {"description": "Not authenticated"},
+            403: {"description": "Missing system:diagnose"},
+        },
+    )
+    async def ping(
+        request: PingRequest,
+        principal: Annotated[Principal, Depends(require(Permission.SYSTEM_DIAGNOSE))],
+    ) -> PingResponse:
         """Run the ping workflow and return its result (ADR-0001 wiring check)."""
         try:
             client = await temporal.get()

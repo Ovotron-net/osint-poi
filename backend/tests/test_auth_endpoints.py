@@ -27,6 +27,8 @@ def test_me_returns_the_caller(client: TestClient, idp: FakeIdentityProvider) ->
         "username": "analyst",
         "name": "Ana Lyst",
         "email": "analyst@osint-poi.test",
+        "roles": ["analyst"],
+        "permissions": ["case:create", "case:execute", "case:read", "case:read-legal-basis"],
     }
 
 
@@ -63,6 +65,35 @@ def test_token_without_mfa_gets_step_up_challenge(
     assert response.status_code == 401
     # RFC 9470: the client should send the user back to authenticate with MFA.
     assert 'error="insufficient_user_authentication"' in response.headers["www-authenticate"]
+
+
+def test_me_works_without_a_recognised_role(client: TestClient, idp: FakeIdentityProvider) -> None:
+    response = client.get("/me", headers=idp.headers(groups=["marketing"]))
+
+    assert response.status_code == 200
+    assert response.json()["roles"] == []
+    assert response.json()["permissions"] == []
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param(["analysts"], id="analyst"),
+        pytest.param(["reviewers"], id="reviewer"),
+        pytest.param(["auditors"], id="auditor"),
+        pytest.param(["marketing"], id="no-recognised-role"),
+        pytest.param(None, id="no-groups-claim"),
+    ],
+)
+def test_ping_is_forbidden_without_the_diagnose_permission(
+    client: TestClient, idp: FakeIdentityProvider, groups: list[str] | None
+) -> None:
+    response = client.post(
+        "/orchestration/ping", json={"message": "hi"}, headers=idp.headers(groups=groups)
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Missing permission: system:diagnose"}
 
 
 def test_ping_requires_authentication(client: TestClient) -> None:

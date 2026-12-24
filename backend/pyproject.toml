@@ -94,3 +94,28 @@ broken_contract_guidance = """
 Components must not depend on the API app, readiness wiring or migrations:
 those wire components together, not the other way round. Move the shared
 piece into a component, or pass it in from the composition root."""
+
+[[tool.importlinter.contracts]]
+name = "Settings stay a leaf module"
+type = "forbidden"
+source_modules = ["osint_poi.settings"]
+forbidden_modules = [
+    "osint_poi.identity",
+    "osint_poi.cases",
+    "osint_poi.seeds",
+    "osint_poi.orchestration",
+    "osint_poi.connectors",
+    "osint_poi.graph",
+    "osint_poi.entity_resolution",
+    "osint_poi.evidence",
+    "osint_poi.egress",
+    "osint_poi.app",
+    "osint_poi.dependency_checks",
+    "osint_poi.readiness",
+]
+broken_contract_guidance = """
+Every component imports osint_poi.settings, and Temporal's workflow sandbox
+re-imports it with the orchestration package, so it must not pull in other
+modules (and their native dependencies). Keep settings to plain types and
+convert them where they are used, as identity.parse_role_mapping does.
+"""

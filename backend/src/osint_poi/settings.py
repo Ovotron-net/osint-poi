@@ -24,5 +24,14 @@ class Settings(BaseSettings):
     """Required `aud` of access tokens sent to the API."""
     oidc_mfa_amr: list[str] = ["otp", "hwk", "mfa"]
     """A token must list at least one of these `amr` methods to prove MFA (SEC-01)."""
+    oidc_roles_claim: str = "groups"
+    """Token claim holding the identity provider's group names."""
+    oidc_role_mapping: dict[str, str] = {
+        "analysts": "analyst",
+        "reviewers": "reviewer_lead",
+        "auditors": "auditor_dpo",
+        "admins": "admin",
+    }
+    """Group name to role. Env: OSINT_OIDC_ROLE_MAPPING as JSON, e.g. {"g-osint": "analyst"}."""
     cors_allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     """Origins of the static SPA (ADR-0005). Env: OSINT_CORS_ALLOWED_ORIGINS as a JSON list."""

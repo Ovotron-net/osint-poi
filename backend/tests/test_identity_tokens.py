@@ -6,7 +6,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from osint_poi.identity import AuthenticationError, MfaRequiredError, Principal
+from osint_poi.identity import AuthenticationError, MfaRequiredError, Principal, Role
 from tests.auth_helpers import AUDIENCE, FakeIdentityProvider
 
 pytestmark = pytest.mark.anyio
@@ -26,6 +26,7 @@ async def test_valid_token_yields_principal(idp: FakeIdentityProvider) -> None:
         name="Ana Lyst",
         email="analyst@osint-poi.test",
         amr=("pwd", "otp"),
+        roles=frozenset({Role.ANALYST}),
     )
 
 

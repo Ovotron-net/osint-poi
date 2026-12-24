@@ -59,7 +59,9 @@ async def test_ping_endpoint_starts_workflow_and_returns_result(
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
         response = await http.post(
-            "/orchestration/ping", json={"message": "hello"}, headers=idp.headers()
+            "/orchestration/ping",
+            json={"message": "hello"},
+            headers=idp.headers(groups=["admins"]),
         )
 
     assert response.status_code == 200

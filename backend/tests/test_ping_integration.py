@@ -39,7 +39,7 @@ async def test_ping_runs_on_compose_temporal_and_shows_in_ui(
     client: Client, worker: Worker
 ) -> None:
     # Real token from the compose Keycloak, verified against its published keys.
-    token = keycloak_token("analyst")
+    token = keycloak_token("admin")
     app = create_app(checks={})
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:

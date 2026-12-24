@@ -15,7 +15,7 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from osint_poi.identity import TokenVerifier
+from osint_poi.identity import DEFAULT_ROLE_MAPPING, TokenVerifier
 
 ISSUER = "https://idp.test/realms/osint-poi"
 AUDIENCE = "osint-poi-api"
@@ -45,6 +45,7 @@ class FakeIdentityProvider:
             "preferred_username": "analyst",
             "name": "Ana Lyst",
             "email": "analyst@osint-poi.test",
+            "groups": ["analysts"],
             "jti": str(uuid.uuid4()),
         }
         claims.update(overrides)
@@ -58,7 +59,12 @@ class FakeIdentityProvider:
 
     def verifier(self, mfa_amr: tuple[str, ...] = ("otp", "hwk", "mfa")) -> TokenVerifier:
         return TokenVerifier(
-            issuer=ISSUER, audience=AUDIENCE, mfa_amr=mfa_amr, key_resolver=self.resolve_key
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            mfa_amr=mfa_amr,
+            key_resolver=self.resolve_key,
+            roles_claim="groups",
+            role_mapping=DEFAULT_ROLE_MAPPING,
         )
 
     def headers(self, **overrides: object) -> dict[str, str]:
