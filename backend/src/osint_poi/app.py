@@ -1,25 +1,43 @@
 """FastAPI application factory."""
 
+import logging
 import uuid
 from collections.abc import Mapping
 from datetime import timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
 
 from osint_poi.dependency_checks import build_checks
+from osint_poi.identity import (
+    AuthenticationError,
+    MfaRequiredError,
+    OidcDiscoveryKeyResolver,
+    Principal,
+    TokenVerifier,
+)
 from osint_poi.orchestration import TASK_QUEUE, PingWorkflow, TemporalClientProvider
 from osint_poi.readiness import Check, Readiness, check_readiness
 from osint_poi.settings import Settings
 
 PING_EXECUTION_TIMEOUT = timedelta(seconds=30)
 
+logger = logging.getLogger(__name__)
+
 
 class Health(BaseModel):
     status: Literal["ok"]
+
+
+class Me(BaseModel):
+    subject: str
+    username: str | None
+    name: str | None
+    email: str | None
 
 
 class PingRequest(BaseModel):
@@ -35,10 +53,51 @@ def create_app(
     settings: Settings | None = None,
     checks: Mapping[str, Check] | None = None,
     temporal_client: Client | None = None,
+    token_verifier: TokenVerifier | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     readiness_checks = build_checks(settings) if checks is None else checks
     temporal = TemporalClientProvider(settings.temporal_address, temporal_client)
+    verifier = token_verifier or TokenVerifier(
+        issuer=settings.oidc_issuer,
+        audience=settings.oidc_audience,
+        mfa_amr=settings.oidc_mfa_amr,
+        key_resolver=OidcDiscoveryKeyResolver(settings.oidc_issuer),
+    )
+    bearer = HTTPBearer(auto_error=False)
+
+    async def current_principal(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> Principal:
+        """The caller, from a verified bearer token with MFA (SEC-01). 401 otherwise."""
+        if credentials is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Invalid or missing bearer token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        try:
+            return await verifier.verify(credentials.credentials)
+        except MfaRequiredError as exc:
+            logger.info("rejected bearer token: %s", exc)
+            # RFC 9470 step-up challenge: re-authenticate with a second factor.
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Multi-factor authentication required",
+                headers={
+                    "WWW-Authenticate": 'Bearer error="insufficient_user_authentication", '
+                    'error_description="Multi-factor authentication required"'
+                },
+            ) from exc
+        except AuthenticationError as exc:
+            logger.info("rejected bearer token: %s", exc)
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Invalid or missing bearer token",
+                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+            ) from exc
+
+    CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
 
     app = FastAPI(title="osint-poi")
     # The SPA is served from its own origin (ADR-0005). Auth uses bearer tokens,
@@ -64,8 +123,18 @@ def create_app(
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return result
 
-    @app.post("/orchestration/ping")
-    async def ping(request: PingRequest) -> PingResponse:
+    @app.get("/me", responses={401: {"description": "Missing, invalid or non-MFA token"}})
+    async def me(principal: CurrentPrincipal) -> Me:
+        """Who the caller is, from their verified token."""
+        return Me(
+            subject=principal.subject,
+            username=principal.username,
+            name=principal.name,
+            email=principal.email,
+        )
+
+    @app.post("/orchestration/ping", responses={401: {"description": "Not authenticated"}})
+    async def ping(request: PingRequest, principal: CurrentPrincipal) -> PingResponse:
         """Run the ping workflow and return its result (ADR-0001 wiring check)."""
         try:
             client = await temporal.get()

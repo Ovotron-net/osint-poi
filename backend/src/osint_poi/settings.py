@@ -18,5 +18,11 @@ class Settings(BaseSettings):
     s3_access_key: str = "osint-dev"
     s3_secret_key: SecretStr = SecretStr("osint-dev-secret")
     readiness_timeout_seconds: float = 3.0
+    oidc_issuer: str = "http://127.0.0.1:8180/realms/osint-poi"
+    """OIDC issuer URL; signing keys are found through its discovery document (ADR-0007)."""
+    oidc_audience: str = "osint-poi-api"
+    """Required `aud` of access tokens sent to the API."""
+    oidc_mfa_amr: list[str] = ["otp", "hwk", "mfa"]
+    """A token must list at least one of these `amr` methods to prove MFA (SEC-01)."""
     cors_allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     """Origins of the static SPA (ADR-0005). Env: OSINT_CORS_ALLOWED_ORIGINS as a JSON list."""

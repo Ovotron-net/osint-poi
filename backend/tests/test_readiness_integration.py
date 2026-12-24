@@ -13,4 +13,10 @@ def test_all_compose_dependencies_are_ready() -> None:
 
     body = response.json()
     assert response.status_code == 200, body
-    assert set(body["dependencies"]) == {"postgres", "temporal", "redis", "object_store"}
+    assert set(body["dependencies"]) == {
+        "postgres",
+        "temporal",
+        "redis",
+        "object_store",
+        "identity_provider",
+    }
