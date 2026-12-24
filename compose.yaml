@@ -1,0 +1,82 @@
+# Local backing services for development and CI. Dev-only credentials:
+# never expose these ports beyond localhost.
+#
+#   Start (and wait until healthy):  docker compose up -d --wait
+#   Stop, keeping data:              docker compose down
+#   Reset all data:                  docker compose down -v
+
+name: osint-poi
+
+services:
+  postgres:
+    image: apache/age:release_PG17_1.7.0
+    environment:
+      POSTGRES_USER: osint
+      POSTGRES_PASSWORD: osint-dev
+      POSTGRES_DB: osint
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U osint -d osint"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  temporal:
+    image: temporalio/temporal:1.11.0
+    command: >-
+      server start-dev
+      --ip 0.0.0.0
+      --db-filename /home/temporal/temporal.db
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
+      - "127.0.0.1:${TEMPORAL_UI_PORT:-8233}:8233"
+    volumes:
+      # The image runs as non-root user temporal; mounting its existing home
+      # directory makes Docker give the new volume that user's ownership.
+      - temporal-data:/home/temporal
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8.12.2
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  object-store:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: osint-dev
+      RUSTFS_SECRET_KEY: osint-dev-secret
+    ports:
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - object-store-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
+  temporal-data:
+  redis-data:
+  object-store-data:

@@ -25,3 +25,26 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run mypy
       - run: uv run pytest
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start backing services
+        run: docker compose up -d --wait --wait-timeout 180
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          working-directory: backend
+          cache-dependency-glob: uv.lock
+      - name: Integration tests
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run pytest -m integration
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop backing services
+        if: always()
+        run: docker compose down -v

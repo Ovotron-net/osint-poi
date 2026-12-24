@@ -1,0 +1,20 @@
+"""Runtime settings, read from OSINT_* environment variables.
+
+Defaults match the dev-only credentials in compose.yaml. Real deployments
+inject every value from a secrets manager (SEC-04).
+"""
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="OSINT_", extra="ignore")
+
+    database_url: SecretStr = SecretStr("postgresql://osint:osint-dev@127.0.0.1:5432/osint")
+    temporal_address: str = "127.0.0.1:7233"
+    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    s3_endpoint_url: str = "http://127.0.0.1:9000"
+    s3_access_key: str = "osint-dev"
+    s3_secret_key: SecretStr = SecretStr("osint-dev-secret")
+    readiness_timeout_seconds: float = 3.0
