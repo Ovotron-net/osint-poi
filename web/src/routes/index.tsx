@@ -7,6 +7,6 @@ export const Route = createFileRoute("/")({
 })
 
 function Home() {
-  const { config } = Route.useRouteContext()
-  return <ApiStatusCard apiBaseUrl={config.apiBaseUrl} />
+  const { config, auth } = Route.useRouteContext()
+  return <ApiStatusCard apiBaseUrl={config.apiBaseUrl} auth={auth} />
 }

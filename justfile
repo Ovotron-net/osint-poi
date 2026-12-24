@@ -49,7 +49,7 @@ worker:
 
 # Run only the web dev server on http://127.0.0.1:5173
 web:
-    pnpm --dir web dev
+    pnpm --dir web dev --host 127.0.0.1 --port 5173 --strictPort
 
 # Unit tests, backend and web (no containers needed)
 test:

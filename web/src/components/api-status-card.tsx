@@ -9,11 +9,20 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { fetchHealth } from "@/lib/api"
+import type { Auth } from "@/lib/auth"
 
-export function ApiStatusCard({ apiBaseUrl }: { apiBaseUrl: string }) {
+export function ApiStatusCard({
+  apiBaseUrl,
+  auth,
+}: {
+  apiBaseUrl: string
+  auth: Pick<Auth, "accessToken">
+}) {
+  // `auth` only supplies a token; see UserMenu.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const health = useQuery({
     queryKey: ["health", apiBaseUrl],
-    queryFn: ({ signal }) => fetchHealth(apiBaseUrl, signal),
+    queryFn: ({ signal }) => fetchHealth(apiBaseUrl, auth, signal),
     refetchInterval: 10_000,
   })
 

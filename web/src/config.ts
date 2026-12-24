@@ -3,40 +3,62 @@
  *
  * One build artifact serves every environment: settings are read at startup
  * from /config.json, which each deployment replaces. Nothing here is baked in
- * at build time. OIDC settings join this file with the identity epic.
+ * at build time.
  */
+
+export type OidcConfig = {
+  /** Issuer URL of the identity provider (ADR-0007), without a trailing slash. */
+  authority: string
+  /** The SPA's public client ID at the identity provider. */
+  clientId: string
+}
 
 export type RuntimeConfig = {
   /** Origin of the FastAPI backend, without a trailing slash. */
   apiBaseUrl: string
+  oidc: OidcConfig
 }
 
 export class RuntimeConfigError extends Error {
   override name = "RuntimeConfigError"
 }
 
-export function parseRuntimeConfig(raw: unknown): RuntimeConfig {
-  if (typeof raw !== "object" || raw === null) {
-    throw new RuntimeConfigError("config.json must contain a JSON object")
-  }
-  const { apiBaseUrl } = raw as Record<string, unknown>
-  if (typeof apiBaseUrl !== "string") {
-    throw new RuntimeConfigError("config.json: apiBaseUrl must be a string")
+function httpUrl(value: unknown, field: string): string {
+  if (typeof value !== "string") {
+    throw new RuntimeConfigError(`config.json: ${field} must be a string`)
   }
   let url: URL
   try {
-    url = new URL(apiBaseUrl)
+    url = new URL(value)
   } catch {
-    throw new RuntimeConfigError(
-      `config.json: apiBaseUrl is not a URL: ${apiBaseUrl}`
-    )
+    throw new RuntimeConfigError(`config.json: ${field} is not a URL: ${value}`)
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new RuntimeConfigError(`config.json: ${field} must use http or https`)
+  }
+  return value.replace(/\/+$/, "")
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function parseRuntimeConfig(raw: unknown): RuntimeConfig {
+  if (!isObject(raw)) {
+    throw new RuntimeConfigError("config.json must contain a JSON object")
+  }
+  const apiBaseUrl = httpUrl(raw.apiBaseUrl, "apiBaseUrl")
+  if (!isObject(raw.oidc)) {
+    throw new RuntimeConfigError("config.json: oidc must be an object")
+  }
+  const authority = httpUrl(raw.oidc.authority, "oidc.authority")
+  const { clientId } = raw.oidc
+  if (typeof clientId !== "string" || clientId.trim() === "") {
     throw new RuntimeConfigError(
-      "config.json: apiBaseUrl must use http or https"
+      "config.json: oidc.clientId must be a non-empty string"
     )
   }
-  return { apiBaseUrl: apiBaseUrl.replace(/\/+$/, "") }
+  return { apiBaseUrl, oidc: { authority, clientId } }
 }
 
 export async function loadRuntimeConfig(

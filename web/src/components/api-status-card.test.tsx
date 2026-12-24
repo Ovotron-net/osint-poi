@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ApiStatusCard } from "@/components/api-status-card"
+import { fakeAuth } from "@/test-auth"
 
 function renderCard() {
   const queryClient = new QueryClient({
@@ -10,7 +11,10 @@ function renderCard() {
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <ApiStatusCard apiBaseUrl="http://api.test" />
+      <ApiStatusCard
+        apiBaseUrl="http://api.test"
+        auth={fakeAuth({ subject: "s", displayName: "S" })}
+      />
     </QueryClientProvider>
   )
 }
