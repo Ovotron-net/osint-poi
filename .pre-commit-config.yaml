@@ -34,7 +34,7 @@ repos:
         files: ^backend/
         pass_filenames: false
       - id: web-lint
-        name: eslint (web)
+        name: oxlint (web)
         entry: pnpm --dir web lint
         language: system
         files: ^web/

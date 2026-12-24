@@ -33,7 +33,7 @@ Frontend (run from `web/`; Node 26 and pnpm, version pinned in `package.json`):
 - Install: `pnpm install`
 - Dev server on http://127.0.0.1:5173 (start the API too): `pnpm dev`. The page reads the API address from `public/config.json` at startup, never from build-time variables (ADR-0005). The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
 - Tests: `pnpm test:run`, or watch mode with `pnpm test`. A single file: `pnpm test:run src/config.test.ts`
-- Lint, format check, type check: `pnpm lint`, `pnpm format:check` (`pnpm format` to fix), `pnpm typecheck`
+- Lint (oxlint, config in `.oxlintrc.json`), format check, type check: `pnpm lint`, `pnpm format:check` (`pnpm format` to fix), `pnpm typecheck`
 - Static build into `dist/`: `pnpm build`
 - Add a shadcn component (Base UI flavour): `pnpm exec shadcn add <name>`. Routes are files in `src/routes/`; the TanStack Router plugin regenerates `src/routeTree.gen.ts`, which is committed.
 
