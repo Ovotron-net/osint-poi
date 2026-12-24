@@ -41,6 +41,7 @@ jobs:
         working-directory: backend
         run: |
           uv sync --locked
+          uv run alembic upgrade head
           uv run pytest -m integration
       - name: Service logs on failure
         if: failure()

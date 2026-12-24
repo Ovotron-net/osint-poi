@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton and the local dependency stack exist. The frontend and the `just` recipes are still to come (#23, #25–#28).
+Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton, the local dependency stack and database migrations (with the AGE graph) exist. The frontend and the `just` recipes are still to come (#23, #26–#28).
 
 ## Commands
 
@@ -20,6 +20,7 @@ Backend (run from `backend/`; uv manages Python and dependencies):
 - Run the API on http://127.0.0.1:8000: `uv run python -m osint_poi`
 - Unit tests (no containers needed): `uv run pytest`
 - Integration tests (start the backing services first): `uv run pytest -m integration`
+- Apply database migrations (backing services must be running): `uv run alembic upgrade head`. Create a new one with `uv run alembic revision -m "describe change"`. Migrations live in `backend/src/osint_poi/migrations/versions/`. Migration tests run against a throwaway database, never the dev one.
 - Readiness of every dependency: `GET /health/ready`, which returns 503 if any dependency is down. Settings come from `OSINT_*` environment variables (see `backend/src/osint_poi/settings.py`); the defaults match the dev credentials in `compose.yaml`.
 - A single test: `uv run pytest tests/test_health.py::test_health_returns_ok`
 - Lint and format: `uv run ruff check` and `uv run ruff format` (CI uses `ruff format --check`)

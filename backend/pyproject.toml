@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "Person-of-Interest OSINT platform backend"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "boto3>=1.45.8",
     "fastapi>=0.168.4",
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
     "redis>=8.2.1",
+    "sqlalchemy>=2.1.10",
     "temporalio>=1.38.0",
     "uvicorn[standard]>=0.58.0",
 ]
