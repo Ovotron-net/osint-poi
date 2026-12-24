@@ -3,16 +3,24 @@
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
 
-from osint_poi.audit import AuditAction, AuditLog, AuditWriteError
+from osint_poi.audit import (
+    MAX_PAGE_SIZE,
+    AuditAction,
+    AuditEvent,
+    AuditLog,
+    AuditQuery,
+    AuditReadError,
+    AuditWriteError,
+)
 from osint_poi.dependency_checks import build_checks
 from osint_poi.identity import (
     AuthenticationError,
@@ -54,6 +62,35 @@ class PingRequest(BaseModel):
 class PingResponse(BaseModel):
     workflow_id: str
     result: str
+
+
+class AuditEventOut(BaseModel):
+    seq: int
+    occurred_at: datetime
+    actor_id: str
+    action: str
+    case_id: uuid.UUID | None
+    ip_address: str | None
+    details: dict[str, object]
+
+    @classmethod
+    def of(cls, event: AuditEvent) -> "AuditEventOut":
+        return cls(
+            seq=event.seq,
+            occurred_at=event.occurred_at,
+            actor_id=event.actor_id,
+            action=event.action,
+            case_id=event.case_id,
+            ip_address=event.ip_address,
+            details=dict(event.details),
+        )
+
+
+class AuditEventsPage(BaseModel):
+    events: list[AuditEventOut]
+    next_before_seq: int | None = Field(
+        description="Pass as before_seq for the next, older page; null on the last page."
+    )
 
 
 def client_ip(request: Request) -> str | None:
@@ -217,5 +254,87 @@ def create_app(
                 f"workflow {workflow_id} did not complete; is the worker running?",
             ) from exc
         return PingResponse(workflow_id=workflow_id, result=result)
+
+    @app.get(
+        "/audit/events",
+        responses={
+            401: {"description": "Not authenticated"},
+            403: {"description": "Missing audit:read"},
+            503: {"description": "The audit log cannot be read, or the read cannot be audited"},
+        },
+    )
+    async def audit_events(
+        http_request: Request,
+        principal: Annotated[Principal, Depends(require(Permission.AUDIT_READ))],
+        actor_id: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+        case_id: uuid.UUID | None = None,
+        action: AuditAction | None = None,
+        occurred_from: Annotated[AwareDatetime | None, Query(description="Inclusive")] = None,
+        occurred_to: Annotated[AwareDatetime | None, Query(description="Exclusive")] = None,
+        before_seq: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 50,
+    ) -> AuditEventsPage:
+        """Audit events matching every filter given, newest first (SEC-01, SEC-05).
+
+        Page with before_seq: the cursor stays put while new events arrive.
+        """
+        if occurred_from and occurred_to and occurred_from >= occurred_to:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "occurred_from must be before occurred_to"
+            )
+        query = AuditQuery(
+            actor_id=actor_id,
+            case_id=case_id,
+            action=action.value if action else None,
+            occurred_from=occurred_from,
+            occurred_to=occurred_to,
+            before_seq=before_seq,
+            limit=limit,
+        )
+        filters = {
+            "actor_id": actor_id,
+            "case_id": str(case_id) if case_id else None,
+            "action": query.action,
+            "occurred_from": occurred_from.isoformat() if occurred_from else None,
+            "occurred_to": occurred_to.isoformat() if occurred_to else None,
+        }
+        details: dict[str, object] = {
+            "filters": {name: value for name, value in filters.items() if value is not None},
+            "limit": limit,
+        }
+        if before_seq is not None:
+            details["before_seq"] = before_seq
+        # SEC-05: reading the log is itself recorded first, and refused if it
+        # cannot be. A case filter files the read under that case.
+        try:
+            await audit.record(
+                actor_id=principal.subject,
+                action=AuditAction.AUDIT_READ,
+                ip_address=client_ip(http_request),
+                case_id=case_id,
+                details=details,
+            )
+            page = await audit.search(query)
+        except (AuditWriteError, AuditReadError) as exc:
+            logger.exception("audit log read failed")
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
+            ) from exc
+        return AuditEventsPage(
+            events=[AuditEventOut.of(event) for event in page.events],
+            next_before_seq=page.next_before_seq,
+        )
+
+    @app.get(
+        "/audit/actions",
+        responses={
+            401: {"description": "Not authenticated"},
+            403: {"description": "Missing audit:read"},
+        },
+        dependencies=[Depends(require(Permission.AUDIT_READ))],
+    )
+    def audit_actions() -> list[str]:
+        """Every audited action name, for filtering the log."""
+        return sorted(action.value for action in AuditAction)
 
     return app
