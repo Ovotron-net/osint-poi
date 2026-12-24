@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.engine import make_url
 
 from osint_poi.app import create_app
 from osint_poi.audit import (
@@ -19,7 +18,6 @@ from osint_poi.audit import (
     AuditReadError,
     AuditWriteError,
 )
-from osint_poi.migrations_runner import upgrade_to_head
 from osint_poi.settings import Settings
 from tests.auth_helpers import FakeIdentityProvider
 
@@ -31,23 +29,6 @@ APP_ROLE = "osint_app"
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
-
-
-@pytest.fixture
-def migrated_url(scratch_database_url: str) -> str:
-    upgrade_to_head(scratch_database_url)
-    return scratch_database_url
-
-
-@pytest.fixture
-def app_url(migrated_url: str) -> str:
-    """The scratch database, reached with the application's own login."""
-    app = make_url(Settings().database_url.get_secret_value())
-    return (
-        make_url(migrated_url)
-        .set(username=app.username, password=app.password)
-        .render_as_string(hide_password=False)
-    )
 
 
 @pytest.fixture

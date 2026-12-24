@@ -4,6 +4,8 @@ Defaults match the dev-only credentials in compose.yaml. Real deployments
 inject every value from a secrets manager (SEC-04).
 """
 
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -40,3 +42,12 @@ class Settings(BaseSettings):
     """Group name to role. Env: OSINT_OIDC_ROLE_MAPPING as JSON, e.g. {"g-osint": "analyst"}."""
     cors_allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     """Origins of the static SPA (ADR-0005). Env: OSINT_CORS_ALLOWED_ORIGINS as a JSON list."""
+    audit_sink: Literal["json-log", "webhook"] = "json-log"
+    """Where the worker forwards audit events (SEC-05): JSON lines on stdout, or a webhook."""
+    audit_webhook_url: SecretStr | None = None
+    """The SIEM's HTTP(S) endpoint, when audit_sink is "webhook". Secret: it may hold a token."""
+    audit_webhook_secret: SecretStr | None = None
+    """Key for the HMAC-SHA256 signature on each webhook delivery. Never logged."""
+    audit_relay_batch_size: int = 100
+    audit_relay_interval_seconds: float = 1.0
+    """How often the relay looks for new events when it has caught up."""
