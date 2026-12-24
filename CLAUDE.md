@@ -40,7 +40,8 @@ Frontend (`web/`). Run these from `web/`:
 
 - A single test file: `pnpm test:run src/config.test.ts`; watch mode: `pnpm test`.
 - Static build into `dist/`: `pnpm build`.
-- The page reads the API address from `public/config.json` at startup, never from build-time variables (ADR-0005). The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
+- The page reads the API address and the OIDC authority and client ID from `public/config.json` at startup, never from build-time variables (ADR-0005).
+- Sign-in (SEC-01): every route needs a signed-in user; the root route's guard sends others to Keycloak (Authorization Code + PKCE, `osint-poi-web` client), and `/auth/callback` returns them to the page they asked for. Tokens live in memory only, so a reload signs in again through Keycloak's session without a prompt; they renew with the refresh token. Call the API through `apiFetch` in `src/lib/api.ts`, which adds the bearer token. Components get the `Auth` object from the router context; tests use `fakeAuth` from `src/test-auth.ts`. Show roles from `GET /me`, which is what the server enforces. The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
 - Lint is oxlint (config in `.oxlintrc.json`); formatting is Prettier.
 - Add a shadcn component (Base UI flavour): `pnpm exec shadcn add <name>`. Routes are files in `src/routes/`; the TanStack Router plugin regenerates `src/routeTree.gen.ts`, which is committed.
 

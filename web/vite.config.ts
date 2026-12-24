@@ -9,7 +9,12 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
   plugins: [
     // Must run before the React plugin so generated routes are transformed.
-    tanstackRouter({ target: "react", autoCodeSplitting: true }),
+    // Tests may sit next to the routes they cover; they are not routes.
+    tanstackRouter({
+      target: "react",
+      autoCodeSplitting: true,
+      routeFileIgnorePattern: "\\.test\\.tsx?$",
+    }),
     react(),
     tailwindcss(),
   ],
