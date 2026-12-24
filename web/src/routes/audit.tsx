@@ -136,7 +136,9 @@ function AuditLog() {
             <Button
               variant="outline"
               size="sm"
-              disabled={events.data.next_before_seq === null}
+              disabled={
+                events.isPlaceholderData || events.data.next_before_seq === null
+              }
               onClick={() =>
                 void navigate({
                   search: {
