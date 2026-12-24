@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far the backend walking skeleton, the local dependency stack and database migrations (with the AGE graph) and the Temporal worker with a ping workflow exist. The frontend and the `just` recipes are still to come (#23, #27, #28).
+Early skeleton (epic #2). The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built. So far these exist: the backend walking skeleton with enforced module boundaries, the local dependency stack, database migrations (with the AGE graph), the Temporal worker with a ping workflow, and the frontend skeleton in `web/`. The `just` recipes are still to come (#28).
 
 ## Commands
 
@@ -28,7 +28,16 @@ Backend (run from `backend/`; uv manages Python and dependencies):
 - Type check (strict): `uv run mypy`
 - Module boundaries: `uv run lint-imports`
 
-Pre-commit runs the same checks as CI (`.github/workflows/backend.yml`). Install it once with `uv run --directory backend pre-commit install`.
+Frontend (run from `web/`; Node 26 and pnpm, version pinned in `package.json`):
+
+- Install: `pnpm install`
+- Dev server on http://127.0.0.1:5173 (start the API too): `pnpm dev`. The page reads the API address from `public/config.json` at startup, never from build-time variables (ADR-0005). The API only answers origins in `OSINT_CORS_ALLOWED_ORIGINS` (a JSON list; the default is the Vite dev server).
+- Tests: `pnpm test:run`, or watch mode with `pnpm test`. A single file: `pnpm test:run src/config.test.ts`
+- Lint, format check, type check: `pnpm lint`, `pnpm format:check` (`pnpm format` to fix), `pnpm typecheck`
+- Static build into `dist/`: `pnpm build`
+- Add a shadcn component (Base UI flavour): `pnpm exec shadcn add <name>`. Routes are files in `src/routes/`; the TanStack Router plugin regenerates `src/routeTree.gen.ts`, which is committed.
+
+Pre-commit runs the same checks as CI (`.github/workflows/backend.yml` and `web.yml`). Install it once with `uv run --directory backend pre-commit install`.
 
 Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`, `TR-FOR-*`, `TR-UI-*`, `SEC-*`). Cite these IDs in code comments, commits and PRs when work implements one.
 

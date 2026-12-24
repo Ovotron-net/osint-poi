@@ -1,4 +1,4 @@
-# Mirrors .github/workflows/backend.yml. Install with:
+# Mirrors .github/workflows/backend.yml and web.yml. Install with:
 #   uv run --directory backend pre-commit install
 repos:
   - repo: local
@@ -32,4 +32,28 @@ repos:
         entry: uv run --directory backend pytest -q
         language: system
         files: ^backend/
+        pass_filenames: false
+      - id: web-lint
+        name: eslint (web)
+        entry: pnpm --dir web lint
+        language: system
+        files: ^web/
+        pass_filenames: false
+      - id: web-format
+        name: prettier --check (web)
+        entry: pnpm --dir web format:check
+        language: system
+        files: ^web/
+        pass_filenames: false
+      - id: web-typecheck
+        name: tsc (web)
+        entry: pnpm --dir web typecheck
+        language: system
+        files: ^web/
+        pass_filenames: false
+      - id: web-test
+        name: vitest (web)
+        entry: pnpm --dir web test:run
+        language: system
+        files: ^web/
         pass_filenames: false
