@@ -102,7 +102,11 @@ class AuditRelay:
                 failures += 1
                 # No traceback: a chained error could quote a connection string.
                 logger.warning("audit delivery to %s failed: %s", self._sink.name, exc)
-                delay = min(self._interval * 2 ** (failures - 1), self._max_backoff)
+                delay = (
+                    min(self._interval, self._max_backoff)
+                    if failures == 1
+                    else min(delay * 2, self._max_backoff)
+                )
                 await self._sleep(delay)
                 continue
             if failures:
