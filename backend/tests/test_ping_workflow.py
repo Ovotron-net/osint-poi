@@ -11,6 +11,7 @@ from temporalio.worker import Worker
 from osint_poi.app import create_app
 from osint_poi.orchestration import TASK_QUEUE, PingWorkflow, build_worker, ping
 from osint_poi.settings import Settings
+from tests.auth_helpers import FakeIdentityProvider
 
 pytestmark = pytest.mark.anyio
 
@@ -51,10 +52,15 @@ async def test_ping_workflow_returns_activity_result(
 async def test_ping_endpoint_starts_workflow_and_returns_result(
     env: WorkflowEnvironment, worker: Worker
 ) -> None:
-    app = create_app(settings=Settings(), checks={}, temporal_client=env.client)
+    idp = FakeIdentityProvider()
+    app = create_app(
+        settings=Settings(), checks={}, temporal_client=env.client, token_verifier=idp.verifier()
+    )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
-        response = await http.post("/orchestration/ping", json={"message": "hello"})
+        response = await http.post(
+            "/orchestration/ping", json={"message": "hello"}, headers=idp.headers()
+        )
 
     assert response.status_code == 200
     body = response.json()

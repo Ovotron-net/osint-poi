@@ -12,6 +12,7 @@ from temporalio.worker import Worker
 from osint_poi.app import create_app
 from osint_poi.orchestration import build_worker
 from osint_poi.settings import Settings
+from tests.auth_helpers import keycloak_token
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -37,10 +38,16 @@ async def worker(client: Client) -> AsyncIterator[Worker]:
 async def test_ping_runs_on_compose_temporal_and_shows_in_ui(
     client: Client, worker: Worker
 ) -> None:
+    # Real token from the compose Keycloak, verified against its published keys.
+    token = keycloak_token("analyst")
     app = create_app(checks={})
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://test") as http:
-        response = await http.post("/orchestration/ping", json={"message": "compose"})
+        response = await http.post(
+            "/orchestration/ping",
+            json={"message": "compose"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
 
     assert response.status_code == 200, response.text
     body = response.json()

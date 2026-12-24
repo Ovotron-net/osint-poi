@@ -8,6 +8,7 @@ import redis.asyncio as aioredis
 from botocore.config import Config
 from temporalio.client import Client
 
+from osint_poi.identity import fetch_discovery_document
 from osint_poi.readiness import Check
 from osint_poi.settings import Settings
 
@@ -63,9 +64,13 @@ def build_checks(settings: Settings) -> dict[str, Check]:
 
         await asyncio.to_thread(probe)
 
+    async def identity_provider() -> None:
+        await asyncio.to_thread(fetch_discovery_document, settings.oidc_issuer, timeout)
+
     return {
         "postgres": postgres,
         "temporal": temporal,
         "redis": redis,
         "object_store": object_store,
+        "identity_provider": identity_provider,
     }

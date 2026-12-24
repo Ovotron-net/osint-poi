@@ -34,6 +34,10 @@ migrate:
 dev: deps migrate
     uv run --no-project python scripts/dev.py
 
+# Print an access token for a dev user (analyst, reviewer, auditor, admin)
+token user="analyst":
+    @uv run --no-project python scripts/dev_token.py {{user}}
+
 # Run only the API on http://127.0.0.1:8000
 api:
     uv run --directory backend python -m osint_poi
