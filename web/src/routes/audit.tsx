@@ -70,6 +70,7 @@ function AuditLog() {
     queryFn: ({ signal }) =>
       fetchAuditEvents(config.apiBaseUrl, auth, search, PAGE_SIZE, signal),
     staleTime: Infinity,
+    retry: false,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   })
