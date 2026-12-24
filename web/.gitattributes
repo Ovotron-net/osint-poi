@@ -1,0 +1,2 @@
+# Prettier enforces LF; keep LF in the working copy even with core.autocrlf=true.
+* text=auto eol=lf

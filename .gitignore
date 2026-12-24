@@ -22,3 +22,9 @@ build/
 Thumbs.db
 .idea/
 .vscode/
+
+# Node / web
+node_modules/
+web/dist/
+web/coverage/
+*.tsbuildinfo

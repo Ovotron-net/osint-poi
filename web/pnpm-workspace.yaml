@@ -1,0 +1,13 @@
+permissions:
+  "@tanstack/react-router":
+    skills: false
+  "@tanstack/router-plugin":
+    skills: false
+# The TanStack lint plugins pull in @typescript-eslint helpers whose peer range
+# stops below TypeScript 6.1. Under oxlint they never load TypeScript, so the
+# declared peer range is rewritten to accept TS 7.
+overrides:
+  "@typescript-eslint/utils>typescript:peer": ">=4.8.4"
+  "@typescript-eslint/typescript-estree>typescript:peer": ">=4.8.4"
+  "@typescript-eslint/tsconfig-utils>typescript:peer": ">=4.8.4"
+  "@typescript-eslint/project-service>typescript:peer": ">=4.8.4"

@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
 
@@ -40,6 +41,15 @@ def create_app(
     temporal = TemporalClientProvider(settings.temporal_address, temporal_client)
 
     app = FastAPI(title="osint-poi")
+    # The SPA is served from its own origin (ADR-0005). Auth uses bearer tokens,
+    # not cookies, so credentials mode stays off.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allowed_origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        allow_credentials=False,
+    )
 
     @app.get("/health")
     def health() -> Health:
