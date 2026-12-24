@@ -1,0 +1,140 @@
+"""Writing and reading append-only audit events (SEC-05)."""
+
+import ipaddress
+import json
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+import anyio.to_thread
+import psycopg
+from psycopg.rows import dict_row
+
+
+class AuditAction(StrEnum):
+    """What was done. One member per audited action, so the vocabulary is reviewable."""
+
+    SYSTEM_PING = "system.ping"
+
+
+@dataclass(frozen=True)
+class AuditEvent:
+    seq: int
+    """Increasing in commit order, with possible gaps."""
+    occurred_at: datetime
+    """Set by the database, never by the caller."""
+    actor_id: str
+    action: str
+    case_id: uuid.UUID | None
+    ip_address: str | None
+    details: Mapping[str, object] = field(default_factory=dict)
+
+
+class AuditWriteError(RuntimeError):
+    """The event could not be recorded. Callers must not carry on with the action."""
+
+
+_INSERT = """
+    INSERT INTO public.audit_events (actor_id, case_id, action, ip_address, details)
+    VALUES (%(actor_id)s, %(case_id)s, %(action)s, %(ip_address)s, %(details)s)
+    RETURNING seq, occurred_at, actor_id, case_id, action, host(ip_address) AS ip_address, details
+"""
+
+_SELECT_AFTER = """
+    SELECT seq, occurred_at, actor_id, case_id, action, host(ip_address) AS ip_address, details
+    FROM public.audit_events WHERE seq > %(after)s ORDER BY seq LIMIT %(limit)s
+"""
+
+
+class AuditLog:
+    """The append-only audit log in Postgres.
+
+    Record an event before carrying out the action it describes: if recording
+    fails, AuditWriteError is raised and the action must not happen.
+    """
+
+    def __init__(self, database_url: str, *, connect_timeout_seconds: int = 5) -> None:
+        self._database_url = database_url
+        self._connect_timeout = connect_timeout_seconds
+
+    async def record(
+        self,
+        *,
+        actor_id: str,
+        action: AuditAction,
+        ip_address: str | None,
+        case_id: uuid.UUID | None = None,
+        details: Mapping[str, object] | None = None,
+    ) -> AuditEvent:
+        params = {
+            "actor_id": actor_id,
+            "case_id": case_id,
+            "action": action.value,
+            "ip_address": _valid_ip_or_none(ip_address),
+            "details": json.dumps(dict(details or {})),
+        }
+        # Sync driver in a thread: psycopg's async mode needs a selector event
+        # loop, which uvicorn does not use on Windows.
+        try:
+            row = await anyio.to_thread.run_sync(self._insert, params)
+        except psycopg.Error as exc:
+            raise AuditWriteError(f"could not record audit event {action.value}") from exc
+        return _event(row)
+
+    async def read_after(self, seq: int, *, limit: int = 100) -> list[AuditEvent]:
+        """Events with a sequence number above `seq`, oldest first."""
+        rows = await anyio.to_thread.run_sync(self._select_after, seq, limit)
+        return [_event(row) for row in rows]
+
+    def _connect(self) -> psycopg.Connection[dict[str, object]]:
+        return psycopg.connect(
+            self._database_url, connect_timeout=self._connect_timeout, row_factory=dict_row
+        )
+
+    def _insert(self, params: Mapping[str, object]) -> dict[str, object]:
+        with self._connect() as conn:
+            row = conn.execute(_INSERT, params).fetchone()
+        if row is None:  # pragma: no cover - INSERT ... RETURNING always returns a row
+            raise AuditWriteError("insert returned no row")
+        return row
+
+    def _select_after(self, seq: int, limit: int) -> list[dict[str, object]]:
+        with self._connect() as conn:
+            return conn.execute(_SELECT_AFTER, {"after": seq, "limit": limit}).fetchall()
+
+
+def _valid_ip_or_none(value: str | None) -> str | None:
+    """Keep the event even when the peer address is not an IP (e.g. a test client)."""
+    if value is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
+
+
+def _event(row: Mapping[str, object]) -> AuditEvent:
+    details = row["details"]
+    seq = row["seq"]
+    occurred_at = row["occurred_at"]
+    case_id = row["case_id"]
+    ip_address = row["ip_address"]
+    if not (
+        isinstance(seq, int)
+        and isinstance(occurred_at, datetime)
+        and isinstance(details, dict)
+        and (case_id is None or isinstance(case_id, uuid.UUID))
+        and (ip_address is None or isinstance(ip_address, str))
+    ):  # pragma: no cover - guarded by the table's column types
+        raise TypeError(f"unexpected audit row shape: {row!r}")
+    return AuditEvent(
+        seq=seq,
+        occurred_at=occurred_at,
+        actor_id=str(row["actor_id"]),
+        action=str(row["action"]),
+        case_id=case_id,
+        ip_address=ip_address,
+        details=details,
+    )

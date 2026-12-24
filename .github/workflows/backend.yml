@@ -43,6 +43,7 @@ jobs:
         run: |
           uv sync --locked
           uv run alembic upgrade head
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U osint -d osint -f /osint-dev/app-login.sql
           uv run pytest -m integration
       - name: Service logs on failure
         if: failure()

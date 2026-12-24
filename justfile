@@ -26,9 +26,10 @@ down:
 reset:
     docker compose down -v
 
-# Apply database migrations (backing services must be running)
+# Apply database migrations and ensure the dev API database login (services must be running)
 migrate:
     uv run --directory backend alembic upgrade head
+    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -q -U osint -d osint -f /osint-dev/app-login.sql
 
 # Run everything: backing services, migrations, API, worker and web app
 dev: deps migrate

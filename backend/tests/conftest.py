@@ -14,7 +14,7 @@ def scratch_database_url() -> Iterator[str]:
 
     Migration tests (including downgrades) run here so they never touch the dev data.
     """
-    admin_url = Settings().database_url.get_secret_value()
+    admin_url = Settings().migrations_database_url.get_secret_value()
     name = f"osint_test_{uuid.uuid4().hex[:12]}"
     with psycopg.connect(admin_url, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}"')
