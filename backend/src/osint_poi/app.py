@@ -104,6 +104,15 @@ def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+def _cause(error: AuditWriteError | AuditReadError) -> str:
+    """The type of the underlying error, for the log.
+
+    Never its message or traceback: libpq quotes a malformed connection string,
+    password included (SEC-04).
+    """
+    return type(error.__cause__ or error).__name__
+
+
 def create_app(
     settings: Settings | None = None,
     checks: Mapping[str, Check] | None = None,
@@ -236,7 +245,7 @@ def create_app(
                 details={"workflow_id": workflow_id},
             )
         except AuditWriteError as exc:
-            logger.exception("audit write failed; ping not dispatched")
+            logger.error("audit write failed (%s); ping not dispatched", _cause(exc))
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
             ) from exc
@@ -319,7 +328,7 @@ def create_app(
             )
             page = await audit.search(query)
         except (AuditWriteError, AuditReadError) as exc:
-            logger.exception("audit log read failed")
+            logger.error("audit log read failed: %s", _cause(exc))
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
             ) from exc

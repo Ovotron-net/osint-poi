@@ -20,7 +20,7 @@ uvicorn --factory osint_poi.app:create_app --host 0.0.0.0 --port 8000 \
 
 Run this way, the application's own INFO messages, such as why a token was refused, appear only if you pass uvicorn a `--log-config` that sets up the root logger. `python -m osint_poi` sets it up itself.
 
-Behind a reverse proxy, those last two options matter. Without them, every audit event records the proxy's address and not the client's. Allow only the proxy's own address, or callers can forge theirs.
+Behind a reverse proxy, those last two options matter: they make audit events record the client's address and not the proxy's. Allow only the proxy's own address, and have the proxy overwrite `X-Forwarded-For`, or callers can forge theirs. Uvicorn trusts that header from `127.0.0.1` and `::1` by default, so pass `--no-proxy-headers` when there is no proxy.
 
 ## Backend settings
 
