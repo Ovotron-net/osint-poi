@@ -82,6 +82,8 @@ function AuditLog() {
     staleTime: Infinity,
   })
 
+  const isStale = events.isPlaceholderData || events.isFetching
+
   // A new filter starts again from the newest page.
   const filterBy = (filters: Omit<AuditSearch, "before_seq">) =>
     void navigate({ search: filters })
@@ -117,11 +119,12 @@ function AuditLog() {
         <p className="text-muted-foreground">Loading…</p>
       ) : (
         <>
-          {/* While new filters load, the previous rows stay visible but dimmed,
-              so they are never mistaken for the new results. */}
+          {/* While a read runs, the rows shown are the previous filters' or a
+              cached page's. They stay visible but dimmed, so they are never
+              mistaken for the new results. */}
           <div
-            aria-busy={events.isPlaceholderData}
-            className={events.isPlaceholderData ? "opacity-50" : undefined}
+            aria-busy={isStale}
+            className={isStale ? "opacity-50" : undefined}
           >
             <EventTable events={events.data.events} onFilter={addFilter} />
           </div>

@@ -74,12 +74,19 @@ export async function apiFetch(
   return response
 }
 
+/** After this long without a complete answer, the API counts as unreachable. */
+export const HEALTH_TIMEOUT_MS = 5_000
+
 export async function fetchHealth(
   apiBaseUrl: string,
   auth: Pick<Auth, "accessToken">,
   signal?: AbortSignal
 ): Promise<Health> {
-  const response = await apiFetch(apiBaseUrl, "/health", auth, { signal })
+  // The signal also covers reading the body.
+  const timeout = AbortSignal.timeout(HEALTH_TIMEOUT_MS)
+  const response = await apiFetch(apiBaseUrl, "/health", auth, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
   return (await response.json()) as Health
 }
 

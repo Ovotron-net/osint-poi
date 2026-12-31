@@ -231,6 +231,37 @@ describe("audit page", () => {
     expect(await screen.findByText("No events match.")).toBeInTheDocument()
   })
 
+  it("marks cached rows as stale while a page seen before is read again", async () => {
+    stubApi(AUDITOR)
+    renderApp(AUDITOR, "/audit")
+    await screen.findByRole("table")
+    const region = () => screen.getByRole("table").closest("[aria-busy]")
+    await userEvent.click(screen.getByRole("button", { name: "Older" }))
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Newest" })).toBeEnabled()
+    )
+    await vi.waitFor(() =>
+      expect(region()).toHaveAttribute("aria-busy", "false")
+    )
+    let release!: () => void
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(Response.json(PAGE))
+        })
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Newest" }))
+
+    await vi.waitFor(() =>
+      expect(region()).toHaveAttribute("aria-busy", "true")
+    )
+    release()
+    await vi.waitFor(() =>
+      expect(region()).toHaveAttribute("aria-busy", "false")
+    )
+  })
+
   it("has no older page after the last one", async () => {
     stubApi(AUDITOR, { ...PAGE, next_before_seq: null })
 

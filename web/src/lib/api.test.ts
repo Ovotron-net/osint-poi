@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { apiFetch, ApiError, fetchMe } from "@/lib/api"
+import {
+  apiFetch,
+  ApiError,
+  fetchHealth,
+  fetchMe,
+  HEALTH_TIMEOUT_MS,
+} from "@/lib/api"
 import { fakeAuth } from "@/test-auth"
 
 function stubFetch(response: Response = Response.json({})) {
@@ -62,5 +68,56 @@ describe("apiFetch", () => {
 
     await expect(call).rejects.toBeInstanceOf(ApiError)
     await expect(call).rejects.toMatchObject({ status: 401 })
+  })
+})
+
+describe("fetchHealth", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** An API that accepts the request and never answers, but honours aborts. */
+  function stubStalledFetch() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            const signal = init?.signal
+            signal?.addEventListener("abort", () => reject(signal.reason))
+          })
+      )
+    )
+  }
+
+  it("gives up on an API that stalls", async () => {
+    stubStalledFetch()
+    const deadline = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(deadline.signal)
+
+    const call = fetchHealth(
+      "http://api.test",
+      fakeAuth(null),
+      new AbortController().signal
+    )
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    deadline.abort(new DOMException("timed out", "TimeoutError"))
+
+    await expect(call).rejects.toMatchObject({ name: "TimeoutError" })
+    expect(timeout).toHaveBeenCalledWith(HEALTH_TIMEOUT_MS)
+  })
+
+  it("still stops when the caller cancels", async () => {
+    stubStalledFetch()
+    const caller = new AbortController()
+
+    const call = fetchHealth("http://api.test", fakeAuth(null), caller.signal)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    caller.abort()
+
+    await expect(call).rejects.toMatchObject({ name: "AbortError" })
   })
 })
