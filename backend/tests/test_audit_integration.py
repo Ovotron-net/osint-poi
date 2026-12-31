@@ -333,3 +333,17 @@ async def test_api_pages_through_filtered_events_and_audits_each_read(app_url: s
         {"filters": {"case_id": str(case)}, "limit": 2},
         {"filters": {"case_id": str(case)}, "limit": 2, "before_seq": first["next_before_seq"]},
     ]
+
+
+async def test_recording_gives_up_behind_a_stuck_writer(migrated_url: str, app_url: str) -> None:
+    """An open writer holds the ordering lock; the next insert must fail closed, not hang."""
+    log = AuditLog(app_url, write_timeout_seconds=0.3)
+    with psycopg.connect(migrated_url) as stuck:
+        _insert(stuck)  # not committed
+
+        with pytest.raises(AuditWriteError):
+            await log.record(actor_id="bob", action=AuditAction.SYSTEM_PING, ip_address=None)
+
+        stuck.rollback()
+    event = await log.record(actor_id="bob", action=AuditAction.SYSTEM_PING, ip_address=None)
+    assert [e.seq for e in await log.read_after(0)] == [event.seq]

@@ -78,6 +78,9 @@ _INSERT = """
     RETURNING seq, occurred_at, actor_id, case_id, action, host(ip_address) AS ip_address, details
 """
 
+# Local to the transaction. Includes time spent waiting for locks.
+_SET_TIMEOUT = "SELECT set_config('statement_timeout', %(timeout)s, true)"
+
 _SELECT_AFTER = """
     SELECT seq, occurred_at, actor_id, case_id, action, host(ip_address) AS ip_address, details
     FROM public.audit_events WHERE seq > %(after)s ORDER BY seq LIMIT %(limit)s
@@ -121,9 +124,16 @@ class AuditLog:
     intelligence such as selector values or results: refer to them by ID.
     """
 
-    def __init__(self, database_url: str, *, connect_timeout_seconds: int = 5) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        connect_timeout_seconds: int = 5,
+        write_timeout_seconds: float = 5.0,
+    ) -> None:
         self._database_url = database_url
         self._connect_timeout = connect_timeout_seconds
+        self._write_timeout_ms = max(1, int(write_timeout_seconds * 1000))
 
     async def record(
         self,
@@ -172,6 +182,9 @@ class AuditLog:
 
     def _insert(self, params: Mapping[str, object]) -> dict[str, object]:
         with self._connect() as conn:
+            # Inserts queue on the ordering lock (migration 0002). Give up rather
+            # than wait for ever behind a stuck writer, so the caller fails closed.
+            conn.execute(_SET_TIMEOUT, {"timeout": f"{self._write_timeout_ms}ms"})
             row = conn.execute(_INSERT, params).fetchone()
         if row is None:  # pragma: no cover - INSERT ... RETURNING always returns a row
             raise AuditWriteError("insert returned no row")

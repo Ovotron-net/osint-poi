@@ -1,6 +1,12 @@
 """Real readiness checks for the backing services in compose.yaml."""
 
 import asyncio
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
 import boto3
 import psycopg
@@ -17,6 +23,38 @@ class DependencyUnavailableError(RuntimeError):
     """The service answered, but is not in a usable state."""
 
 
+@contextmanager
+def _query_deadline(conn: psycopg.Connection[Any], seconds: float) -> Iterator[None]:
+    """Fail whatever `conn` is waiting for once `seconds` have passed.
+
+    A server-side statement_timeout cannot help when the server or the network
+    stalls, and psycopg has no client-side one. Shutting the socket down makes
+    the blocked read return, so psycopg raises OperationalError.
+    """
+
+    def shut_down() -> None:
+        try:
+            borrowed = socket.socket(fileno=conn.fileno())
+        except (OSError, psycopg.Error):
+            return  # already closed
+        try:
+            borrowed.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # already disconnected
+        finally:
+            borrowed.detach()  # psycopg still owns the descriptor
+
+    timer = threading.Timer(max(0.0, seconds), shut_down)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        # Joined, so it can never touch a descriptor that was closed and reused.
+        timer.cancel()
+        timer.join()
+
+
 def build_checks(settings: Settings) -> dict[str, Check]:
     timeout = settings.readiness_timeout_seconds
 
@@ -24,8 +62,15 @@ def build_checks(settings: Settings) -> dict[str, Check]:
         # Sync driver in a thread: psycopg's async mode needs a selector
         # event loop, which uvicorn does not use on Windows.
         def probe() -> None:
+            # The readiness timeout abandons this thread but cannot stop it, so
+            # the probe bounds itself: polls must not pile up blocked threads.
+            deadline = time.monotonic() + timeout
             url = settings.database_url.get_secret_value()
-            with psycopg.connect(url, connect_timeout=max(1, int(timeout))) as conn:
+            # Autocommit: a single round trip, with no COMMIT to wait for.
+            with (
+                psycopg.connect(url, connect_timeout=max(1, int(timeout)), autocommit=True) as conn,
+                _query_deadline(conn, deadline - time.monotonic()),
+            ):
                 row = conn.execute(
                     "SELECT 1 FROM pg_available_extensions WHERE name = 'age'"
                 ).fetchone()

@@ -51,3 +51,16 @@ def test_downgrade_removes_graph_and_extension_cleanly(scratch_database_url: str
     with psycopg.connect(scratch_database_url) as conn:
         assert conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'age'").fetchone() is None
     upgrade_to_head(scratch_database_url)  # and the migration is re-runnable afterwards
+
+
+def test_migrations_work_with_a_custom_default_schema(scratch_database_url: str) -> None:
+    """Alembic's version table lives in the first schema of the login's own search_path."""
+    with psycopg.connect(scratch_database_url, autocommit=True) as conn:
+        conn.execute("CREATE SCHEMA app_schema")
+        conn.execute(f'ALTER DATABASE "{conn.info.dbname}" SET search_path = app_schema, public')
+
+    upgrade_to_head(scratch_database_url)
+
+    with psycopg.connect(scratch_database_url) as conn:
+        assert conn.execute("SELECT version_num FROM app_schema.alembic_version").fetchone()
+    downgrade_to_base(scratch_database_url)

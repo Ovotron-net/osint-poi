@@ -101,7 +101,11 @@ class TokenVerifier:
             raise AuthenticationError(str(exc)) from exc
 
         amr = claims.get("amr")
-        if not isinstance(amr, list) or not self._mfa_amr.intersection(amr):
+        if (
+            not isinstance(amr, list)
+            or not all(isinstance(method, str) for method in amr)
+            or not self._mfa_amr.intersection(amr)
+        ):
             raise MfaRequiredError("token does not show multi-factor authentication")
 
         return Principal(
@@ -109,7 +113,7 @@ class TokenVerifier:
             username=claims.get("preferred_username"),
             name=claims.get("name"),
             email=claims.get("email"),
-            amr=tuple(str(method) for method in amr),
+            amr=tuple(amr),
             roles=roles_from_claim(claims.get(self._roles_claim), self._role_mapping),
         )
 
@@ -119,8 +123,11 @@ class OidcDiscoveryKeyResolver:
 
     Discovery runs on first use, not at construction, so the API starts even if
     the identity provider is down. Unknown key ids trigger one JWKS refetch, so
-    key rotation at the provider needs no restart.
+    key rotation at the provider needs no restart. A key the provider withdraws
+    stops being accepted once the cached JWKS expires.
     """
+
+    JWKS_LIFESPAN_SECONDS = 300
 
     def __init__(self, issuer: str, timeout_seconds: float = 5.0) -> None:
         self._issuer = issuer.rstrip("/")
@@ -131,7 +138,11 @@ class OidcDiscoveryKeyResolver:
     def __call__(self, kid: str | None) -> SigningKey:
         if kid is None:
             raise LookupError("token has no key id")
-        return self._jwks_client().get_signing_key(kid)
+        client = self._jwks_client()
+        try:
+            return client.get_signing_key(kid)
+        except (ValueError, jwt.PyJWKSetError) as exc:
+            raise LookupError("identity provider returned an unusable key set") from exc
 
     def _jwks_client(self) -> jwt.PyJWKClient:
         with self._lock:
@@ -139,8 +150,13 @@ class OidcDiscoveryKeyResolver:
                 discovery = fetch_discovery_document(self._issuer, self._timeout)
                 if discovery.get("issuer", "").rstrip("/") != self._issuer:
                     raise LookupError("discovery document is for a different issuer")
+                # Never cache_keys=True: that cache has no expiry, so a revoked
+                # key would be trusted until the process restarts.
                 self._client = jwt.PyJWKClient(
-                    discovery["jwks_uri"], cache_keys=True, lifespan=300, timeout=int(self._timeout)
+                    discovery["jwks_uri"],
+                    cache_keys=False,
+                    lifespan=self.JWKS_LIFESPAN_SECONDS,
+                    timeout=int(self._timeout),
                 )
             return self._client
 
@@ -151,7 +167,11 @@ def fetch_discovery_document(issuer: str, timeout_seconds: float) -> dict[str, A
         raise LookupError(f"issuer must be an http(s) URL: {issuer!r}")
     try:
         with urllib.request.urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310 - scheme checked above
-            document: dict[str, Any] = json.load(response)
+            document = json.load(response)
     except OSError as exc:
         raise LookupError(f"cannot reach identity provider at {url}") from exc
+    except ValueError as exc:  # not JSON, or not text at all
+        raise LookupError(f"discovery document at {url} is not valid JSON") from exc
+    if not isinstance(document, dict):
+        raise LookupError(f"discovery document at {url} is not a JSON object")
     return document

@@ -1,12 +1,24 @@
 """Bearer-token verification (SEC-01): signature, issuer, audience, expiry, MFA."""
 
+import json
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from osint_poi.identity import AuthenticationError, MfaRequiredError, Principal, Role
+from osint_poi.identity import (
+    DEFAULT_ROLE_MAPPING,
+    AuthenticationError,
+    MfaRequiredError,
+    OidcDiscoveryKeyResolver,
+    Principal,
+    Role,
+    TokenVerifier,
+)
 from tests.auth_helpers import AUDIENCE, FakeIdentityProvider
 
 pytestmark = pytest.mark.anyio
@@ -92,6 +104,9 @@ async def test_garbage_is_rejected(idp: FakeIdentityProvider, token: str) -> Non
         pytest.param([], id="empty"),
         pytest.param(["pwd"], id="password-only"),
         pytest.param("otp", id="not-a-list"),
+        pytest.param([{}], id="object-entry"),
+        pytest.param([["otp"]], id="nested-list"),
+        pytest.param(["otp", {}], id="mixed-entries"),
     ],
 )
 async def test_token_without_mfa_is_rejected(idp: FakeIdentityProvider, amr: object) -> None:
@@ -108,3 +123,85 @@ async def test_any_configured_mfa_method_is_accepted(idp: FakeIdentityProvider) 
 async def test_mfa_methods_are_configurable(idp: FakeIdentityProvider) -> None:
     with pytest.raises(MfaRequiredError):
         await idp.verifier(mfa_amr=("hwk",)).verify(idp.token(amr=["pwd", "otp"]))
+
+
+class _Provider:
+    """An identity provider over HTTP whose two documents a test can change."""
+
+    def __init__(self, port: int) -> None:
+        self.issuer = f"http://127.0.0.1:{port}"
+        self.discovery: bytes = json.dumps(
+            {"issuer": self.issuer, "jwks_uri": f"{self.issuer}/jwks"}
+        ).encode()
+        self.jwks: bytes = b'{"keys": []}'
+
+    def publish(self, *idps: FakeIdentityProvider) -> None:
+        keys = [
+            {
+                **jwt.algorithms.RSAAlgorithm.to_jwk(idp.key.public_key(), as_dict=True),
+                "kid": idp.kid,
+                "use": "sig",
+            }
+            for idp in idps
+        ]
+        self.jwks = json.dumps({"keys": keys}).encode()
+
+    def verifier(self) -> TokenVerifier:
+        return TokenVerifier(
+            issuer=self.issuer,
+            audience=AUDIENCE,
+            mfa_amr=["otp"],
+            key_resolver=OidcDiscoveryKeyResolver(self.issuer),
+            roles_claim="groups",
+            role_mapping=DEFAULT_ROLE_MAPPING,
+        )
+
+
+@pytest.fixture
+def provider() -> Iterator[_Provider]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = served.jwks if self.path == "/jwks" else served.discovery
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    served = _Provider(server.server_port)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield served
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.2)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+
+    provider.publish(FakeIdentityProvider(kid="replacement"))
+    time.sleep(0.3)
+
+    with pytest.raises(AuthenticationError):
+        await verifier.verify(token)
+
+
+@pytest.mark.parametrize("body", [b"<html>", b"\xff\xfe\xfa", b"[]", b"null"])
+@pytest.mark.parametrize("document", ["discovery", "jwks"])
+async def test_a_broken_provider_document_is_an_authentication_error(
+    idp: FakeIdentityProvider, provider: _Provider, document: str, body: bytes
+) -> None:
+    provider.publish(idp)
+    setattr(provider, document, body)
+
+    with pytest.raises(AuthenticationError):
+        await provider.verifier().verify(idp.token(iss=provider.issuer))
