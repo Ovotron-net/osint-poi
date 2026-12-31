@@ -104,14 +104,19 @@ def permissions_for(roles: Iterable[Role]) -> frozenset[Permission]:
 def roles_from_claim(claim: object, mapping: Mapping[str, Role]) -> frozenset[Role]:
     """Roles for a token's groups claim. Unknown groups are ignored.
 
-    Accepts a list of group names or a single name; a leading "/" (Keycloak's
-    full group path) is dropped. Anything else yields no roles.
+    Accepts a list of group names or a single name. A group is looked up as
+    given, so full paths can be mapped, then without a leading "/" (Keycloak's
+    full group path). Anything else yields no roles.
     """
     if isinstance(claim, str):
         claim = [claim]
     if not isinstance(claim, list):
         return frozenset()
-    roles = {mapping.get(group.removeprefix("/")) for group in claim if isinstance(group, str)}
+    roles = {
+        mapping.get(group, mapping.get(group.removeprefix("/")))
+        for group in claim
+        if isinstance(group, str)
+    }
     return frozenset(role for role in roles if role is not None)
 
 

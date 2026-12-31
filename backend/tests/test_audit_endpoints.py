@@ -3,12 +3,14 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from typing import cast
 
 import pytest
 from fastapi.testclient import TestClient
+from temporalio.client import Client
 
 from osint_poi.app import create_app
-from osint_poi.audit import AuditAction, AuditQuery
+from osint_poi.audit import AuditAction, AuditLog, AuditQuery
 from osint_poi.settings import Settings
 from tests.audit_helpers import RecordingAuditLog
 from tests.auth_helpers import FakeIdentityProvider
@@ -178,6 +180,7 @@ def test_a_failed_read_is_a_503(idp: FakeIdentityProvider) -> None:
             id="from-after-to",
         ),
         pytest.param({"actor_id": "x" * 256}, id="actor-too-long"),
+        pytest.param({"actor_id": "a\x00b"}, id="actor-with-nul"),
     ],
 )
 def test_invalid_filters_are_rejected_unaudited(
@@ -204,3 +207,35 @@ def test_others_do_not_get_the_action_vocabulary(
     client: TestClient, idp: FakeIdentityProvider
 ) -> None:
     assert client.get("/audit/actions", headers=idp.headers()).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "claims"),
+    [
+        ("GET", "/audit/events", AUDITOR),
+        ("POST", "/orchestration/ping", {"groups": ["admins"]}),
+    ],
+)
+def test_a_malformed_database_url_does_not_leak_its_password(
+    idp: FakeIdentityProvider,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+    path: str,
+    claims: dict[str, object],
+) -> None:
+    # No colon after the scheme: libpq quotes the whole string back (SEC-04).
+    audit = AuditLog("postgres//osint:hunter2@h/db")
+    app = create_app(
+        settings=Settings(),
+        checks={},
+        token_verifier=idp.verifier(),
+        audit_log=audit,
+        temporal_client=cast(Client, object()),
+    )
+    body = {"message": "hi"} if method == "POST" else None
+
+    response = TestClient(app).request(method, path, headers=idp.headers(**claims), json=body)
+
+    assert response.status_code == 503
+    assert "ProgrammingError" in caplog.text
+    assert "hunter2" not in caplog.text

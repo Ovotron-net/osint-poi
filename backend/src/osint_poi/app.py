@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -11,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, Field
 from temporalio.client import Client, WorkflowFailureError
+from temporalio.service import RPCError, RPCStatusCode
 
 from osint_poi.audit import (
     MAX_PAGE_SIZE,
@@ -38,6 +40,7 @@ from osint_poi.readiness import Check, Readiness, check_readiness
 from osint_poi.settings import Settings
 
 PING_EXECUTION_TIMEOUT = timedelta(seconds=30)
+"""Limits the workflow on Temporal's side, and how long a request waits for Temporal."""
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +105,15 @@ def client_ip(request: Request) -> str | None:
     caller could set it.
     """
     return request.client.host if request.client else None
+
+
+def _cause(error: AuditWriteError | AuditReadError) -> str:
+    """The type of the underlying error, for the log.
+
+    Never its message or traceback: libpq quotes a malformed connection string,
+    password included (SEC-04).
+    """
+    return type(error.__cause__ or error).__name__
 
 
 def create_app(
@@ -211,6 +223,8 @@ def create_app(
         responses={
             401: {"description": "Not authenticated"},
             403: {"description": "Missing system:diagnose"},
+            503: {"description": "Temporal or the audit log is unavailable"},
+            504: {"description": "The workflow did not complete in time"},
         },
     )
     async def ping(
@@ -219,8 +233,16 @@ def create_app(
         principal: Annotated[Principal, Depends(require(Permission.SYSTEM_DIAGNOSE))],
     ) -> PingResponse:
         """Run the ping workflow and return its result (ADR-0001 wiring check)."""
+        # The workflow's execution timeout only counts on the server; this
+        # deadline also covers a Temporal that stops answering.
+        deadline = asyncio.get_running_loop().time() + PING_EXECUTION_TIMEOUT.total_seconds()
         try:
-            client = await temporal.get()
+            async with asyncio.timeout_at(deadline):
+                client = await temporal.get()
+        except TimeoutError as exc:
+            raise HTTPException(
+                status.HTTP_504_GATEWAY_TIMEOUT, "Temporal did not answer in time"
+            ) from exc
         except RuntimeError as exc:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Temporal unreachable"
@@ -236,23 +258,36 @@ def create_app(
                 details={"workflow_id": workflow_id},
             )
         except AuditWriteError as exc:
-            logger.exception("audit write failed; ping not dispatched")
+            logger.error("audit write failed (%s); ping not dispatched", _cause(exc))
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
             ) from exc
         try:
-            result = await client.execute_workflow(
-                PingWorkflow.run,
-                request.message,
-                id=workflow_id,
-                task_queue=TASK_QUEUE,
-                execution_timeout=PING_EXECUTION_TIMEOUT,
-            )
-        except WorkflowFailureError as exc:
+            async with asyncio.timeout_at(deadline):
+                result = await client.execute_workflow(
+                    PingWorkflow.run,
+                    request.message,
+                    id=workflow_id,
+                    task_queue=TASK_QUEUE,
+                    execution_timeout=PING_EXECUTION_TIMEOUT,
+                )
+        except (WorkflowFailureError, TimeoutError) as exc:
             raise HTTPException(
                 status.HTTP_504_GATEWAY_TIMEOUT,
                 f"workflow {workflow_id} did not complete; is the worker running?",
             ) from exc
+        except RPCError as exc:
+            # The cached client outlives the connection: Temporal can go away
+            # after temporal.get() has succeeded.
+            if exc.status is RPCStatusCode.UNAVAILABLE:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, "Temporal unreachable"
+                ) from exc
+            if exc.status is RPCStatusCode.DEADLINE_EXCEEDED:
+                raise HTTPException(
+                    status.HTTP_504_GATEWAY_TIMEOUT, "Temporal did not answer in time"
+                ) from exc
+            raise
         return PingResponse(workflow_id=workflow_id, result=result)
 
     @app.get(
@@ -266,7 +301,10 @@ def create_app(
     async def audit_events(
         http_request: Request,
         principal: Annotated[Principal, Depends(require(Permission.AUDIT_READ))],
-        actor_id: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+        # Postgres text cannot hold NUL, so no event could match one.
+        actor_id: Annotated[
+            str | None, Query(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
+        ] = None,
         case_id: uuid.UUID | None = None,
         action: AuditAction | None = None,
         occurred_from: Annotated[AwareDatetime | None, Query(description="Inclusive")] = None,
@@ -316,7 +354,7 @@ def create_app(
             )
             page = await audit.search(query)
         except (AuditWriteError, AuditReadError) as exc:
-            logger.exception("audit log read failed")
+            logger.error("audit log read failed: %s", _cause(exc))
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "Audit log unavailable"
             ) from exc

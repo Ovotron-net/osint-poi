@@ -34,7 +34,8 @@ export function ApiStatusCard({
           {apiBaseUrl}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      {/* A live region, so screen readers hear the status change. */}
+      <CardContent role="status">
         {health.isPending ? (
           <Badge variant="secondary">Checking…</Badge>
         ) : health.isError ? (

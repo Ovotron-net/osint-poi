@@ -50,4 +50,20 @@ describe("ApiStatusCard", () => {
 
     expect(await screen.findByText("Unreachable")).toBeInTheDocument()
   })
+
+  it("announces status changes from one stable live region", async () => {
+    let answer!: (response: Response) => void
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
+    )
+
+    renderCard()
+
+    const region = screen.getByRole("status")
+    expect(region).toHaveTextContent("Checking…")
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    answer(Response.json({ status: "ok" }))
+    await vi.waitFor(() => expect(region).toHaveTextContent("Healthy"))
+  })
 })

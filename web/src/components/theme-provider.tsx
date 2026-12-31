@@ -30,6 +30,24 @@ function isTheme(value: string | null): value is Theme {
   return THEME_VALUES.includes(value as Theme)
 }
 
+/** The stored value, or null: browser privacy settings can deny all storage access. */
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+/** Best effort: without storage the choice lasts until the page is closed. */
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Denied or full.
+  }
+}
+
 function getSystemTheme(): ResolvedTheme {
   if (window.matchMedia(COLOR_SCHEME_QUERY).matches) {
     return "dark"
@@ -84,7 +102,7 @@ export function ThemeProvider({
   ...props
 }: ThemeProviderProps) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
-    const storedTheme = localStorage.getItem(storageKey)
+    const storedTheme = readStorage(storageKey)
     if (isTheme(storedTheme)) {
       return storedTheme
     }
@@ -94,7 +112,7 @@ export function ThemeProvider({
 
   const setTheme = React.useCallback(
     (nextTheme: Theme) => {
-      localStorage.setItem(storageKey, nextTheme)
+      writeStorage(storageKey, nextTheme)
       setThemeState(nextTheme)
     },
     [storageKey]
@@ -144,7 +162,9 @@ export function ThemeProvider({
         return
       }
 
-      if (event.metaKey || event.ctrlKey || event.altKey) {
+      // Alt+Shift+D. Never a bare letter: speech input would trigger it by
+      // accident (WCAG 2.1.4, Character Key Shortcuts).
+      if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey) {
         return
       }
 
@@ -152,7 +172,8 @@ export function ThemeProvider({
         return
       }
 
-      if (event.key.toLowerCase() !== "d") {
+      // `code`, not `key`: Option+Shift+D types another character on a Mac.
+      if (event.code !== "KeyD") {
         return
       }
 
@@ -166,7 +187,7 @@ export function ThemeProvider({
                 ? "light"
                 : "dark"
 
-        localStorage.setItem(storageKey, nextTheme)
+        writeStorage(storageKey, nextTheme)
         return nextTheme
       })
     }

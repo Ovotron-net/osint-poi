@@ -21,6 +21,38 @@ describe("parseRuntimeConfig", () => {
     ).toEqual({ apiBaseUrl: "https://api.example.test", oidc: OIDC })
   })
 
+  it("normalizes apiBaseUrl to an origin", () => {
+    const { apiBaseUrl } = parseRuntimeConfig({
+      apiBaseUrl: " HTTPS://API.example.test:443/ ",
+      oidc: OIDC,
+    })
+
+    expect(apiBaseUrl).toBe("https://api.example.test")
+  })
+
+  it.each([
+    ["a path", "https://api.test/v1"],
+    ["a query", "https://api.test/?tenant=a"],
+    ["a fragment", "https://api.test/#top"],
+    ["credentials", "https://user:hunter2@api.test"],
+  ])("rejects an apiBaseUrl with %s, without echoing it", (_label, url) => {
+    const parse = () => parseRuntimeConfig({ apiBaseUrl: url, oidc: OIDC })
+
+    expect(parse).toThrow(/apiBaseUrl must be an origin/)
+    expect(parse).not.toThrow(/hunter2/)
+  })
+
+  it("does not echo a malformed URL, which may hold credentials", () => {
+    const parse = () =>
+      parseRuntimeConfig({
+        apiBaseUrl: "https://user:hunter2@api example.test",
+        oidc: OIDC,
+      })
+
+    expect(parse).toThrow(/apiBaseUrl is not a URL/)
+    expect(parse).not.toThrow(/hunter2/)
+  })
+
   it.each([
     ["not an object", "nope"],
     ["missing apiBaseUrl", { oidc: OIDC }],

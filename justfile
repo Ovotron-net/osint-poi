@@ -60,6 +60,19 @@ test:
 test-integration: deps migrate
     uv run --directory backend pytest -m integration
 
+# Install the browser the end-to-end tests drive (once)
+install-browsers:
+    pnpm --dir web exec playwright install chromium
+
+# Browser end-to-end tests: built web app, API, worker and the backing services
+test-e2e: deps migrate build
+    pnpm --dir web test:e2e
+
+# Build the backend wheel and the static web app into their dist/ folders
+build:
+    uv build --directory backend --wheel
+    pnpm --dir web build
+
 # Lint and format checks, backend and web
 lint:
     uv run --directory backend ruff check . ../scripts
@@ -80,3 +93,6 @@ typecheck:
 
 # Everything CI's checks run, except integration tests and the web build
 check: lint typecheck test
+
+# Everything CI runs
+ci: check build test-integration test-e2e

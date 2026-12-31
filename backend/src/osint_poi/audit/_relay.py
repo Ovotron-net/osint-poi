@@ -21,7 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from osint_poi.audit._log import _event
-from osint_poi.audit._sinks import AuditSink
+from osint_poi.audit._sinks import AuditSink, SinkError
 
 logger = logging.getLogger(__name__)
 
@@ -95,13 +95,16 @@ class AuditRelay:
         delivery but never blocks or fails a request.
         """
         failures = 0
+        delay = 0.0
         while True:
             try:
                 delivered = await anyio.to_thread.run_sync(self.deliver_batch)
             except Exception as exc:
                 failures += 1
-                # No traceback: a chained error could quote a connection string.
-                logger.warning("audit delivery to %s failed: %s", self._sink.name, exc)
+                # Only SinkError promises a message free of secrets: libpq quotes a
+                # malformed connection string, password included (SEC-04).
+                reason = str(exc) if isinstance(exc, SinkError) else type(exc).__name__
+                logger.warning("audit delivery to %s failed: %s", self._sink.name, reason)
                 delay = (
                     min(self._interval, self._max_backoff)
                     if failures == 1

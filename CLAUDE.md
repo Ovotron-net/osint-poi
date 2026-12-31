@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Epic #2 (repo skeleton and local dev environment) is done: the FastAPI backend with enforced module boundaries, database migrations with the AGE graph, the Temporal worker with a ping workflow, the web app skeleton, CI and the `just` recipes below. Feature work starts with the Phase 0/1 epics. The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built.
+The Phase 0 foundation is built: the repo skeleton and local dev environment (epic #2), and sign-in, RBAC and the audit log (epic #3). Feature work continues with the Phase 1 epics; `docs/architecture.md` lists what is built and what is planned. The engineering spec at `docs/osint_platform_technical_specification.md` is the source of truth for what gets built.
 
 ## Commands
 
@@ -20,6 +20,8 @@ Run `just` to list every recipe. Day to day:
 - `just check`: lint, format check, type checks and unit tests for backend and web (what CI's checks job runs, minus integration tests and the web build).
 - `just test`, `just lint`, `just typecheck`, `just fmt` (formats in place).
 - `just test-integration`: backend integration tests; starts the backing services and migrates first.
+- `just test-e2e`: Playwright tests in `web/e2e/` that drive a browser through the built web app, the API, the worker and Keycloak (run `just install-browsers` once first).
+- `just build`: the backend wheel and the static web app. `just ci`: everything CI runs.
 - `just api`, `just worker`, `just web`: run one process on its own.
 - `just deps`, `just down`, `just reset`: start the backing services, stop them keeping data, or stop them and delete all data (asks first). `just migrate` applies migrations.
 
@@ -45,7 +47,9 @@ Frontend (`web/`). Run these from `web/`:
 - Lint is oxlint (config in `.oxlintrc.json`); formatting is Prettier.
 - Add a shadcn component (Base UI flavour): `pnpm exec shadcn add <name>`. Routes are files in `src/routes/`; the TanStack Router plugin regenerates `src/routeTree.gen.ts`, which is committed.
 
-Pre-commit runs the same checks as CI (`.github/workflows/backend.yml` and `web.yml`); `just install` sets it up.
+Pre-commit runs the same checks as CI's `backend.yml` and `web.yml`, minus integration tests and the web build; `just install` sets it up. `.github/workflows/e2e.yml` runs the browser tests.
+
+Documentation lives in `docs/` (index: `docs/README.md`). `backend/tests/test_docs.py` fails when a route, setting, permission or link there no longer matches the code, so update the docs in the same change.
 
 Requirements in the spec have IDs (`TR-ING-*`, `TR-OPS-*`, `TR-DAT-*`, `TR-ER-*`, `TR-FOR-*`, `TR-UI-*`, `SEC-*`). Cite these IDs in code comments, commits and PRs when work implements one.
 

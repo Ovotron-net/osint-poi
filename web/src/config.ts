@@ -31,12 +31,31 @@ function httpUrl(value: unknown, field: string): string {
   try {
     url = new URL(value)
   } catch {
-    throw new RuntimeConfigError(`config.json: ${field} is not a URL: ${value}`)
+    // The value is not echoed: it may hold credentials.
+    throw new RuntimeConfigError(`config.json: ${field} is not a URL`)
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new RuntimeConfigError(`config.json: ${field} must use http or https`)
   }
   return value.replace(/\/+$/, "")
+}
+
+/** An http(s) origin: paths are appended to it, so it may hold nothing else. */
+function httpOrigin(value: unknown, field: string): string {
+  const url = new URL(httpUrl(value, field))
+  if (
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    // The value is not echoed: it may hold credentials.
+    throw new RuntimeConfigError(
+      `config.json: ${field} must be an origin such as https://api.example.com, without credentials, path, query or fragment`
+    )
+  }
+  return url.origin
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -47,7 +66,7 @@ export function parseRuntimeConfig(raw: unknown): RuntimeConfig {
   if (!isObject(raw)) {
     throw new RuntimeConfigError("config.json must contain a JSON object")
   }
-  const apiBaseUrl = httpUrl(raw.apiBaseUrl, "apiBaseUrl")
+  const apiBaseUrl = httpOrigin(raw.apiBaseUrl, "apiBaseUrl")
   if (!isObject(raw.oidc)) {
     throw new RuntimeConfigError("config.json: oidc must be an object")
   }

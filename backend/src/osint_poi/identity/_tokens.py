@@ -7,7 +7,9 @@ issuer, audience and expiry are right, and its `amr` claim shows a second factor
 
 import json
 import logging
+import math
 import threading
+import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -101,7 +103,11 @@ class TokenVerifier:
             raise AuthenticationError(str(exc)) from exc
 
         amr = claims.get("amr")
-        if not isinstance(amr, list) or not self._mfa_amr.intersection(amr):
+        if (
+            not isinstance(amr, list)
+            or not all(isinstance(method, str) for method in amr)
+            or not self._mfa_amr.intersection(amr)
+        ):
             raise MfaRequiredError("token does not show multi-factor authentication")
 
         return Principal(
@@ -109,9 +115,78 @@ class TokenVerifier:
             username=claims.get("preferred_username"),
             name=claims.get("name"),
             email=claims.get("email"),
-            amr=tuple(str(method) for method in amr),
+            amr=tuple(amr),
             roles=roles_from_claim(claims.get(self._roles_claim), self._role_mapping),
         )
+
+
+class _KeySet:
+    """The provider's published signing keys, fetched again when they expire.
+
+    While the provider returns no key set the last keys stay in use for a bounded
+    time, so its restart does not refuse every valid token. That includes a 404
+    or a web page: proxies send those while the provider behind them is away.
+
+    PyJWKClient only fetches and parses here. Its own caches either never expire
+    (cache_keys) or would cache the fallback as if it were fresh.
+    """
+
+    LIFESPAN_SECONDS = 300
+    MAX_STALE_SECONDS = 900
+    # How long to leave the provider alone after a failure.
+    RETRY_SECONDS = 15
+    # An unknown key id asks for the keys again, but tokens with made-up ids
+    # must not become a request to the provider each.
+    UNKNOWN_KEY_COOLDOWN_SECONDS = 30
+
+    def __init__(self, uri: str, timeout_seconds: float) -> None:
+        self._client = jwt.PyJWKClient(uri, cache_jwk_set=False, timeout=timeout_seconds)
+        self._fetching = threading.Lock()
+        self._keys: dict[str | None, jwt.PyJWK] = {}  # replaced whole, never changed
+        self._fetched_at = -math.inf
+        self._retry_at = -math.inf
+
+    def get(self, kid: str) -> jwt.PyJWK:
+        # One request fetches. The others wait only if their key is not among those
+        # there are: a slow provider must not hold up every request.
+        if self._needs_fetch(kid) and self._fetching.acquire(blocking=kid not in self._usable()):
+            try:
+                if self._needs_fetch(kid):  # not fetched while this one waited
+                    self._fetch()
+            finally:
+                self._fetching.release()
+        keys = self._usable()
+        if not keys:
+            raise LookupError("the identity provider's keys are unavailable")
+        if kid not in keys:
+            raise LookupError("the identity provider has no such key")
+        return keys[kid]
+
+    def _age(self) -> float:
+        return time.monotonic() - self._fetched_at
+
+    def _usable(self) -> dict[str | None, jwt.PyJWK]:
+        return self._keys if self._age() < self.MAX_STALE_SECONDS else {}
+
+    def _needs_fetch(self, kid: str) -> bool:
+        if time.monotonic() < self._retry_at:
+            return False
+        limit = self.LIFESPAN_SECONDS
+        if kid not in self._keys:
+            limit = min(limit, self.UNKNOWN_KEY_COOLDOWN_SECONDS)
+        return self._age() >= limit
+
+    def _fetch(self) -> None:
+        try:
+            keys = self._client.get_signing_keys()
+        except (jwt.PyJWTError, OSError, ValueError) as exc:
+            self._retry_at = time.monotonic() + self.RETRY_SECONDS
+            logger.warning("cannot fetch the identity provider's keys: %s", exc)
+            if isinstance(exc, jwt.PyJWKSetError):  # a key set, but with no usable key
+                self._keys = {}
+        else:
+            self._keys = {key.key_id: key for key in keys}
+            self._fetched_at = time.monotonic()
 
 
 class OidcDiscoveryKeyResolver:
@@ -119,30 +194,30 @@ class OidcDiscoveryKeyResolver:
 
     Discovery runs on first use, not at construction, so the API starts even if
     the identity provider is down. Unknown key ids trigger one JWKS refetch, so
-    key rotation at the provider needs no restart.
+    key rotation at the provider needs no restart. A key the provider withdraws
+    stops being accepted once the cached JWKS expires, or within 15 minutes if
+    the provider returns no key set.
     """
 
     def __init__(self, issuer: str, timeout_seconds: float = 5.0) -> None:
         self._issuer = issuer.rstrip("/")
         self._timeout = timeout_seconds
-        self._client: jwt.PyJWKClient | None = None
+        self._keys: _KeySet | None = None
         self._lock = threading.Lock()
 
     def __call__(self, kid: str | None) -> SigningKey:
         if kid is None:
             raise LookupError("token has no key id")
-        return self._jwks_client().get_signing_key(kid)
+        return self._key_set().get(kid)
 
-    def _jwks_client(self) -> jwt.PyJWKClient:
+    def _key_set(self) -> _KeySet:
         with self._lock:
-            if self._client is None:
+            if self._keys is None:
                 discovery = fetch_discovery_document(self._issuer, self._timeout)
                 if discovery.get("issuer", "").rstrip("/") != self._issuer:
                     raise LookupError("discovery document is for a different issuer")
-                self._client = jwt.PyJWKClient(
-                    discovery["jwks_uri"], cache_keys=True, lifespan=300, timeout=int(self._timeout)
-                )
-            return self._client
+                self._keys = _KeySet(discovery["jwks_uri"], self._timeout)
+            return self._keys
 
 
 def fetch_discovery_document(issuer: str, timeout_seconds: float) -> dict[str, Any]:
@@ -151,7 +226,11 @@ def fetch_discovery_document(issuer: str, timeout_seconds: float) -> dict[str, A
         raise LookupError(f"issuer must be an http(s) URL: {issuer!r}")
     try:
         with urllib.request.urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310 - scheme checked above
-            document: dict[str, Any] = json.load(response)
+            document = json.load(response)
     except OSError as exc:
         raise LookupError(f"cannot reach identity provider at {url}") from exc
+    except ValueError as exc:  # not JSON, or not text at all
+        raise LookupError(f"discovery document at {url} is not valid JSON") from exc
+    if not isinstance(document, dict):
+        raise LookupError(f"discovery document at {url} is not a JSON object")
     return document

@@ -79,6 +79,15 @@ def test_roles_from_claim(claim: object, expected: set[Role]) -> None:
     assert roles_from_claim(claim, MAPPING) == expected
 
 
+def test_a_mapped_full_path_wins_over_the_name_without_the_slash() -> None:
+    mapping = {"/osint/admins": Role.ADMIN, "/staff": Role.ANALYST, "staff": Role.AUDITOR_DPO}
+
+    assert roles_from_claim(["/osint/admins"], mapping) == {Role.ADMIN}
+    assert roles_from_claim(["/staff"], mapping) == {Role.ANALYST}
+    assert roles_from_claim(["staff"], mapping) == {Role.AUDITOR_DPO}
+    assert roles_from_claim(["/other/admins"], mapping) == set()
+
+
 def _principal(*roles: Role) -> Principal:
     return Principal(
         subject="s", username=None, name=None, email=None, amr=("otp",), roles=frozenset(roles)

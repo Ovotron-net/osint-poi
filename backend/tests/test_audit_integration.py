@@ -164,6 +164,15 @@ async def test_record_writes_an_event_with_database_timestamp(app_url: str) -> N
     assert await audit.read_after(first.seq) == [second]
 
 
+async def test_record_drops_the_zone_of_a_link_local_peer(app_url: str) -> None:
+    # Postgres inet has no zones; refusing the event would refuse the action.
+    event = await AuditLog(app_url).record(
+        actor_id="s", action=AuditAction.SYSTEM_PING, ip_address="fe80::1%eth0"
+    )
+
+    assert event.ip_address == "fe80::1"
+
+
 async def test_record_keeps_the_event_when_the_peer_is_not_an_ip(app_url: str) -> None:
     event = await AuditLog(app_url).record(
         actor_id="s", action=AuditAction.SYSTEM_PING, ip_address="testclient"
@@ -324,3 +333,17 @@ async def test_api_pages_through_filtered_events_and_audits_each_read(app_url: s
         {"filters": {"case_id": str(case)}, "limit": 2},
         {"filters": {"case_id": str(case)}, "limit": 2, "before_seq": first["next_before_seq"]},
     ]
+
+
+async def test_recording_gives_up_behind_a_stuck_writer(migrated_url: str, app_url: str) -> None:
+    """An open writer holds the ordering lock; the next insert must fail closed, not hang."""
+    log = AuditLog(app_url, write_timeout_seconds=0.3)
+    with psycopg.connect(migrated_url) as stuck:
+        _insert(stuck)  # not committed
+
+        with pytest.raises(AuditWriteError):
+            await log.record(actor_id="bob", action=AuditAction.SYSTEM_PING, ip_address=None)
+
+        stuck.rollback()
+    event = await log.record(actor_id="bob", action=AuditAction.SYSTEM_PING, ip_address=None)
+    assert [e.seq for e in await log.read_after(0)] == [event.seq]

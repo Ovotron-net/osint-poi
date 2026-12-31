@@ -33,10 +33,10 @@ async def _probe(name: str, check: Check, timeout: float) -> DependencyStatus:
     except TimeoutError:
         error = "timeout"
     except Exception as exc:
-        # Only the exception type leaves the process: messages can carry
-        # connection strings or credentials (SEC-04).
+        # Only the exception type is reported or logged: messages and tracebacks
+        # can carry connection strings or credentials (SEC-04).
         error = type(exc).__name__
-        logger.warning("readiness check %r failed", name, exc_info=True)
+        logger.warning("readiness check %r failed: %s", name, error)
     latency_ms = round((time.perf_counter() - started) * 1000, 1)
     return DependencyStatus(status="down" if error else "up", latency_ms=latency_ms, error=error)
 
