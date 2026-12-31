@@ -82,6 +82,8 @@ flowchart TB
     audit -->|yes| act[Act]
 ```
 
+The API caches the provider's signing keys for five minutes, so a key withdrawn there stops being accepted within that time.
+
 `GET /me` needs no permission, and `GET /me` and `GET /audit/actions` are not audited. A refused token gets the same message whatever was wrong with it; the reason goes to the API log.
 
 `GET /health` and `GET /health/ready` are public. So are FastAPI's generated `/docs`, `/redoc` and `/openapi.json`, which describe the API but return no data.
@@ -118,7 +120,7 @@ A user in several groups holds the permissions of all of them. A user in none ca
 
 ## Secrets (SEC-04)
 
-Settings that hold credentials are typed as secrets, so printing the settings masks them. Readiness responses give only an error's type, and webhook errors only the host, because full messages can quote connection strings or tokens.
+Settings that hold credentials are typed as secrets, so printing the settings masks them. Readiness responses, and the log lines for failed readiness checks and audit reads and writes, give only an error's type, and webhook errors only the host, because full messages can quote connection strings or tokens.
 
 The passwords and TOTP keys in `compose.yaml`, `postgres/dev-app-login.sql` and `keycloak/osint-poi-realm.json` are public and for local use only. The realm file also contains a password-grant client for tests. **Never import it into a real deployment.**
 

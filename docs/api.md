@@ -58,7 +58,7 @@ Readiness: checks every backing service at once. Answers 200 when all are up and
 }
 ```
 
-`error` is `timeout` or the type of the error. The full error is in the API's log.
+`error` is `timeout` or the type of the error. The API's log names the same type and never the full message, which can quote a connection string.
 
 ## `GET /me`
 
@@ -91,7 +91,7 @@ curl -X POST http://127.0.0.1:8000/orchestration/ping \
   -d '{"message": "hi"}'
 ```
 
-`message` is 1 to 200 characters. The answer is `{"workflow_id": "ping-…", "result": "pong: hi"}`. It is 504 if the workflow does not finish within 30 seconds, usually because no worker is running.
+`message` is 1 to 200 characters. The answer is `{"workflow_id": "ping-…", "result": "pong: hi"}`. It is 504 if the workflow does not finish within 30 seconds, usually because no worker is running, and 503 if Temporal is unreachable or the action cannot be audited.
 
 ## `GET /audit/events`
 
