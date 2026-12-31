@@ -21,7 +21,7 @@ from osint_poi.identity import (
     Role,
     TokenVerifier,
 )
-from osint_poi.identity._tokens import _KeySetClient
+from osint_poi.identity._tokens import _KeySet
 from tests.auth_helpers import AUDIENCE, FakeIdentityProvider
 
 pytestmark = pytest.mark.anyio
@@ -139,6 +139,7 @@ class _Provider:
         self.jwks: bytes = b'{"keys": []}'
         self.down = False
         self.resets = False
+        self.status = 503
         self.refused = 0
 
     def publish(self, *idps: FakeIdentityProvider) -> None:
@@ -174,7 +175,7 @@ def provider() -> Iterator[_Provider]:
                     self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
                     self.connection.close()
                 else:
-                    self.send_error(503)
+                    self.send_error(served.status)
                 return
             body = served.jwks if self.path == "/jwks" else served.discovery
             self.send_response(200)
@@ -197,7 +198,7 @@ def provider() -> Iterator[_Provider]:
 async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
     idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.2)
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.2)
     provider.publish(idp)
     verifier = provider.verifier()
     token = idp.token(iss=provider.issuer)
@@ -215,7 +216,7 @@ async def test_known_keys_survive_a_short_provider_outage(
     idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch, resets: bool
 ) -> None:
     provider.resets = resets
-    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.2)
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.2)
     provider.publish(idp)
     verifier = provider.verifier()
     token = idp.token(iss=provider.issuer)
@@ -230,11 +231,65 @@ async def test_known_keys_survive_a_short_provider_outage(
     assert provider.refused == 1, "the provider was asked again before the retry interval"
 
 
+async def test_known_keys_are_dropped_when_the_provider_no_longer_serves_them(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.1)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+
+    provider.down, provider.status = True, 404  # a disabled realm
+    time.sleep(0.2)
+
+    with pytest.raises(AuthenticationError):
+        await verifier.verify(token)
+
+
+async def test_a_withdrawn_key_is_refused_soon_after_an_outage_ends(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.5)
+    monkeypatch.setattr(_KeySet, "RETRY_SECONDS", 0.1)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+
+    provider.down = True
+    time.sleep(0.6)
+    await verifier.verify(token)  # the fallback, not cached as if it were fresh
+    provider.down = False
+    provider.publish(FakeIdentityProvider(kid="replacement"))
+    time.sleep(0.2)
+
+    with pytest.raises(AuthenticationError):
+        await verifier.verify(token)
+
+
+async def test_a_new_key_is_picked_up_without_a_request_per_unknown_key(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_KeySet, "UNKNOWN_KEY_COOLDOWN_SECONDS", 0.2)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    await verifier.verify(idp.token(iss=provider.issuer))
+    rotated = FakeIdentityProvider(kid="rotated")
+    provider.publish(idp, rotated)
+
+    with pytest.raises(AuthenticationError):
+        await verifier.verify(rotated.token(iss=provider.issuer))
+    time.sleep(0.3)
+
+    await verifier.verify(rotated.token(iss=provider.issuer))
+
+
 async def test_known_keys_are_not_trusted_through_a_long_outage(
     idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.1)
-    monkeypatch.setattr(_KeySetClient, "MAX_STALE_SECONDS", 0.2)
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.1)
+    monkeypatch.setattr(_KeySet, "MAX_STALE_SECONDS", 0.2)
     provider.publish(idp)
     verifier = provider.verifier()
     token = idp.token(iss=provider.issuer)

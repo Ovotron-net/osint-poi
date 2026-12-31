@@ -5,10 +5,13 @@ only if its signature checks out against the provider's published keys, its
 issuer, audience and expiry are right, and its `amr` claim shows a second factor.
 """
 
+import http.client
 import json
 import logging
+import math
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -119,45 +122,69 @@ class TokenVerifier:
         )
 
 
-class _KeySetClient(jwt.PyJWKClient):
-    """Falls back to the last key set it fetched while the provider is unreachable.
+class _KeySet:
+    """The provider's published signing keys, fetched again when they expire.
 
-    Without this, a provider restart would turn every valid token into a 401 as
-    soon as the cached set expired. The fallback is bounded, so a withdrawn key
-    cannot outlive it, and only covers connection errors: a provider that
-    answers is always believed.
+    While the provider is unreachable the last keys stay in use for a bounded
+    time, so its restart does not refuse every valid token. A provider that
+    answers is believed, also when it answers that there are no keys any more.
+
+    PyJWKClient only fetches and parses here. Its own caches either never expire
+    (cache_keys) or would cache the fallback as if it were fresh.
     """
 
-    # PyJWKClient caches what fetch_data returns for its full lifespan, so a key
-    # is trusted for at most this long plus JWKS_LIFESPAN_SECONDS: 15 minutes.
-    MAX_STALE_SECONDS = 600
+    LIFESPAN_SECONDS = 300
+    MAX_STALE_SECONDS = 900
+    # After a failure, only one request per interval waits for the provider.
     RETRY_SECONDS = 15
+    # An unknown key id asks for the keys again, but tokens with made-up ids
+    # must not become a request to the provider each.
+    UNKNOWN_KEY_COOLDOWN_SECONDS = 30
 
-    _last_good: dict[str, Any] | None = None
-    _fetched_at = 0.0
-    _retry_at = 0.0
+    def __init__(self, uri: str, timeout_seconds: float) -> None:
+        self._client = jwt.PyJWKClient(uri, cache_jwk_set=False, timeout=timeout_seconds)
+        self._lock = threading.Lock()
+        self._keys: dict[str | None, jwt.PyJWK] | None = None
+        self._fetched_at = -math.inf
+        self._retry_at = -math.inf
 
-    def fetch_data(self) -> dict[str, Any]:
-        # Callers hold the client's lock, so while the provider is down only one
-        # request per RETRY_SECONDS waits for it; the others are answered at once.
-        now = time.monotonic()
-        fallback = self._last_good if now - self._fetched_at < self.MAX_STALE_SECONDS else None
-        if now < self._retry_at:
-            if fallback is None:
-                raise jwt.PyJWKClientConnectionError("identity provider was just unreachable")
-            return fallback
-        try:
-            key_set: dict[str, Any] = super().fetch_data()
-        except (jwt.PyJWKClientConnectionError, OSError) as exc:
-            # PyJWT lets a plain OSError through, such as a connection reset.
-            self._retry_at = time.monotonic() + self.RETRY_SECONDS
-            if fallback is None:
-                raise jwt.PyJWKClientConnectionError("identity provider unreachable") from exc
-            logger.warning("identity provider unreachable; using its last known signing keys")
-            return fallback
-        self._last_good = key_set
-        self._fetched_at = now
-        return key_set
+    def get(self, kid: str) -> jwt.PyJWK:
+        with self._lock:
+            age = time.monotonic() - self._fetched_at
+            unknown = self._keys is None or kid not in self._keys
+            if age >= self.LIFESPAN_SECONDS or (
+                unknown and age >= self.UNKNOWN_KEY_COOLDOWN_SECONDS
+            ):
+                self._refresh()
+            if self._keys is None:
+                raise LookupError("the identity provider's keys are unavailable")
+            if kid not in self._keys:
+                raise LookupError("the identity provider has no such key")
+            return self._keys[kid]
+
+    def _refresh(self) -> None:
+        """Fetch the keys; on failure keep the old ones if they may still be used."""
+        if time.monotonic() >= self._retry_at:
+            try:
+                keys = self._client.get_signing_keys()
+            except (jwt.PyJWTError, OSError, ValueError) as exc:
+                self._retry_at = time.monotonic() + self.RETRY_SECONDS
+                logger.warning("cannot fetch the identity provider's keys: %s", exc)
+                if not _is_outage(exc):
+                    self._keys = None
+            else:
+                self._keys = {key.key_id: key for key in keys}
+                self._fetched_at = time.monotonic()
+        if time.monotonic() - self._fetched_at >= self.MAX_STALE_SECONDS:
+            self._keys = None
+
+
+def _is_outage(error: Exception) -> bool:
+    """Whether the provider gave no answer, rather than one we can't use."""
+    cause = error.__cause__ if isinstance(error, jwt.PyJWKClientConnectionError) else error
+    if isinstance(cause, urllib.error.HTTPError):
+        return cause.code >= 500
+    return isinstance(cause, OSError | http.client.HTTPException)
 
 
 class OidcDiscoveryKeyResolver:
@@ -170,38 +197,25 @@ class OidcDiscoveryKeyResolver:
     the provider is unreachable.
     """
 
-    JWKS_LIFESPAN_SECONDS = 300
-
     def __init__(self, issuer: str, timeout_seconds: float = 5.0) -> None:
         self._issuer = issuer.rstrip("/")
         self._timeout = timeout_seconds
-        self._client: _KeySetClient | None = None
+        self._keys: _KeySet | None = None
         self._lock = threading.Lock()
 
     def __call__(self, kid: str | None) -> SigningKey:
         if kid is None:
             raise LookupError("token has no key id")
-        client = self._jwks_client()
-        try:
-            return client.get_signing_key(kid)
-        except (ValueError, jwt.PyJWKSetError) as exc:
-            raise LookupError("identity provider returned an unusable key set") from exc
+        return self._key_set().get(kid)
 
-    def _jwks_client(self) -> jwt.PyJWKClient:
+    def _key_set(self) -> _KeySet:
         with self._lock:
-            if self._client is None:
+            if self._keys is None:
                 discovery = fetch_discovery_document(self._issuer, self._timeout)
                 if discovery.get("issuer", "").rstrip("/") != self._issuer:
                     raise LookupError("discovery document is for a different issuer")
-                # Never cache_keys=True: that cache has no expiry, so a revoked
-                # key would be trusted until the process restarts.
-                self._client = _KeySetClient(
-                    discovery["jwks_uri"],
-                    cache_keys=False,
-                    lifespan=self.JWKS_LIFESPAN_SECONDS,
-                    timeout=int(self._timeout),
-                )
-            return self._client
+                self._keys = _KeySet(discovery["jwks_uri"], self._timeout)
+            return self._keys
 
 
 def fetch_discovery_document(issuer: str, timeout_seconds: float) -> dict[str, Any]:
