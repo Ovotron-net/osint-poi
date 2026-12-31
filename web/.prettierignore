@@ -6,3 +6,6 @@ package-lock.json
 pnpm-lock.yaml
 yarn.lock
 src/routeTree.gen.ts
+test-results/
+playwright-report/
+e2e/.auth/
