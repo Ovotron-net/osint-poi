@@ -1,6 +1,8 @@
 """Bearer-token verification (SEC-01): signature, issuer, audience, expiry, MFA."""
 
 import json
+import socket
+import struct
 import threading
 import time
 from collections.abc import Iterator
@@ -136,6 +138,7 @@ class _Provider:
         ).encode()
         self.jwks: bytes = b'{"keys": []}'
         self.down = False
+        self.resets = False
         self.refused = 0
 
     def publish(self, *idps: FakeIdentityProvider) -> None:
@@ -166,7 +169,12 @@ def provider() -> Iterator[_Provider]:
         def do_GET(self) -> None:
             if served.down:
                 served.refused += 1
-                self.send_error(503)
+                if served.resets:
+                    linger = struct.pack("ii", 1, 0)
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.connection.close()
+                else:
+                    self.send_error(503)
                 return
             body = served.jwks if self.path == "/jwks" else served.discovery
             self.send_response(200)
@@ -202,9 +210,11 @@ async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
         await verifier.verify(token)
 
 
+@pytest.mark.parametrize("resets", [False, True])
 async def test_known_keys_survive_a_short_provider_outage(
-    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch, resets: bool
 ) -> None:
+    provider.resets = resets
     monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.2)
     provider.publish(idp)
     verifier = provider.verifier()
@@ -233,8 +243,11 @@ async def test_known_keys_are_not_trusted_through_a_long_outage(
     provider.down = True
     time.sleep(0.3)
 
-    with pytest.raises(AuthenticationError):
-        await verifier.verify(token)
+    for _ in range(2):
+        with pytest.raises(AuthenticationError):
+            await verifier.verify(token)
+
+    assert provider.refused == 1, "each request waited for the unreachable provider"
 
 
 @pytest.mark.parametrize("body", [b"<html>", b"\xff\xfe\xfa", b"[]", b"null"])
