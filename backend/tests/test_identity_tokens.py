@@ -215,7 +215,7 @@ async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
         await verifier.verify(token)
 
 
-@pytest.mark.parametrize(("resets", "status"), [(True, 0), (False, 503), (False, 429)])
+@pytest.mark.parametrize(("resets", "status"), [(True, 0), (False, 503), (False, 404)])
 async def test_known_keys_survive_a_short_provider_outage(
     idp: FakeIdentityProvider,
     provider: _Provider,
@@ -239,7 +239,7 @@ async def test_known_keys_survive_a_short_provider_outage(
     assert provider.refused == 1, "the provider was asked again before the retry interval"
 
 
-async def test_known_keys_are_dropped_when_the_provider_no_longer_serves_them(
+async def test_known_keys_are_dropped_when_the_key_set_is_empty(
     idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.1)
@@ -248,11 +248,30 @@ async def test_known_keys_are_dropped_when_the_provider_no_longer_serves_them(
     token = idp.token(iss=provider.issuer)
     await verifier.verify(token)
 
-    provider.down, provider.status = True, 404  # a disabled realm
+    provider.publish()
     time.sleep(0.2)
 
     with pytest.raises(AuthenticationError):
         await verifier.verify(token)
+
+
+async def test_concurrent_requests_all_get_a_rotated_key(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_KeySet, "UNKNOWN_KEY_COOLDOWN_SECONDS", 0.1)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    await verifier.verify(idp.token(iss=provider.issuer))
+    rotated = FakeIdentityProvider(kid="rotated")
+    provider.publish(rotated)
+    time.sleep(0.2)
+    provider.answer.clear()
+
+    async with anyio.create_task_group() as tasks:
+        for _ in range(5):
+            tasks.start_soon(verifier.verify, rotated.token(iss=provider.issuer))
+        await anyio.sleep(0.2)
+        provider.answer.set()
 
 
 async def test_a_withdrawn_key_is_refused_soon_after_an_outage_ends(

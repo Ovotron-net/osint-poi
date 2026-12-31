@@ -5,13 +5,11 @@ only if its signature checks out against the provider's published keys, its
 issuer, audience and expiry are right, and its `amr` claim shows a second factor.
 """
 
-import http.client
 import json
 import logging
 import math
 import threading
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -125,9 +123,9 @@ class TokenVerifier:
 class _KeySet:
     """The provider's published signing keys, fetched again when they expire.
 
-    While the provider is unreachable the last keys stay in use for a bounded
-    time, so its restart does not refuse every valid token. A provider that
-    answers is believed, also when it answers that there are no keys any more.
+    While the provider returns no key set the last keys stay in use for a bounded
+    time, so its restart does not refuse every valid token. That includes a 404
+    or a web page: proxies send those while the provider behind them is away.
 
     PyJWKClient only fetches and parses here. Its own caches either never expire
     (cache_keys) or would cache the fallback as if it were fresh.
@@ -149,9 +147,9 @@ class _KeySet:
         self._retry_at = -math.inf
 
     def get(self, kid: str) -> jwt.PyJWK:
-        # One request fetches. The others go on with the keys there are, and wait
-        # only if there are none: a slow provider must not hold up every request.
-        if self._needs_fetch(kid) and self._fetching.acquire(blocking=not self._usable()):
+        # One request fetches. The others wait only if their key is not among those
+        # there are: a slow provider must not hold up every request.
+        if self._needs_fetch(kid) and self._fetching.acquire(blocking=kid not in self._usable()):
             try:
                 if self._needs_fetch(kid):  # not fetched while this one waited
                     self._fetch()
@@ -184,19 +182,11 @@ class _KeySet:
         except (jwt.PyJWTError, OSError, ValueError) as exc:
             self._retry_at = time.monotonic() + self.RETRY_SECONDS
             logger.warning("cannot fetch the identity provider's keys: %s", exc)
-            if not _is_outage(exc):
+            if isinstance(exc, jwt.PyJWKSetError):  # a key set, but with no usable key
                 self._keys = {}
         else:
             self._keys = {key.key_id: key for key in keys}
             self._fetched_at = time.monotonic()
-
-
-def _is_outage(error: Exception) -> bool:
-    """Whether the provider gave no answer, rather than one that withdraws its keys."""
-    cause = error.__cause__ if isinstance(error, jwt.PyJWKClientConnectionError) else error
-    if isinstance(cause, urllib.error.HTTPError):
-        return cause.code not in (401, 403, 404, 410)
-    return isinstance(cause, OSError | http.client.HTTPException)
 
 
 class OidcDiscoveryKeyResolver:
@@ -206,7 +196,7 @@ class OidcDiscoveryKeyResolver:
     the identity provider is down. Unknown key ids trigger one JWKS refetch, so
     key rotation at the provider needs no restart. A key the provider withdraws
     stops being accepted once the cached JWKS expires, or within 15 minutes if
-    the provider is unreachable.
+    the provider returns no key set.
     """
 
     def __init__(self, issuer: str, timeout_seconds: float = 5.0) -> None:

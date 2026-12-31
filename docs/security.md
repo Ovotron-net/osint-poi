@@ -82,7 +82,7 @@ flowchart TB
     audit -->|yes| act[Act]
 ```
 
-The API caches the provider's signing keys for five minutes, so a key withdrawn there stops being accepted within that time. If the provider can't be reached, the API keeps using the last keys it fetched for up to 15 minutes, so a restart of the provider does not sign everyone out.
+The API caches the provider's signing keys for five minutes, so a key withdrawn there stops being accepted within that time. While the provider returns no key set, because it is down or disabled, the API keeps using the last keys it fetched for up to 15 minutes, so a restart of the provider does not sign everyone out. To cut off access at once, restart the API as well.
 
 `GET /me` needs no permission, and `GET /me` and `GET /audit/actions` are not audited. A refused token gets the same message whatever was wrong with it; the reason goes to the API log.
 
