@@ -135,7 +135,7 @@ class _KeySet:
 
     LIFESPAN_SECONDS = 300
     MAX_STALE_SECONDS = 900
-    # After a failure, only one request per interval waits for the provider.
+    # How long to leave the provider alone after a failure.
     RETRY_SECONDS = 15
     # An unknown key id asks for the keys again, but tokens with made-up ids
     # must not become a request to the provider each.
@@ -143,47 +143,59 @@ class _KeySet:
 
     def __init__(self, uri: str, timeout_seconds: float) -> None:
         self._client = jwt.PyJWKClient(uri, cache_jwk_set=False, timeout=timeout_seconds)
-        self._lock = threading.Lock()
-        self._keys: dict[str | None, jwt.PyJWK] | None = None
+        self._fetching = threading.Lock()
+        self._keys: dict[str | None, jwt.PyJWK] = {}  # replaced whole, never changed
         self._fetched_at = -math.inf
         self._retry_at = -math.inf
 
     def get(self, kid: str) -> jwt.PyJWK:
-        with self._lock:
-            age = time.monotonic() - self._fetched_at
-            unknown = self._keys is None or kid not in self._keys
-            if age >= self.LIFESPAN_SECONDS or (
-                unknown and age >= self.UNKNOWN_KEY_COOLDOWN_SECONDS
-            ):
-                self._refresh()
-            if self._keys is None:
-                raise LookupError("the identity provider's keys are unavailable")
-            if kid not in self._keys:
-                raise LookupError("the identity provider has no such key")
-            return self._keys[kid]
-
-    def _refresh(self) -> None:
-        """Fetch the keys; on failure keep the old ones if they may still be used."""
-        if time.monotonic() >= self._retry_at:
+        # One request fetches. The others go on with the keys there are, and wait
+        # only if there are none: a slow provider must not hold up every request.
+        if self._needs_fetch(kid) and self._fetching.acquire(blocking=not self._usable()):
             try:
-                keys = self._client.get_signing_keys()
-            except (jwt.PyJWTError, OSError, ValueError) as exc:
-                self._retry_at = time.monotonic() + self.RETRY_SECONDS
-                logger.warning("cannot fetch the identity provider's keys: %s", exc)
-                if not _is_outage(exc):
-                    self._keys = None
-            else:
-                self._keys = {key.key_id: key for key in keys}
-                self._fetched_at = time.monotonic()
-        if time.monotonic() - self._fetched_at >= self.MAX_STALE_SECONDS:
-            self._keys = None
+                if self._needs_fetch(kid):  # not fetched while this one waited
+                    self._fetch()
+            finally:
+                self._fetching.release()
+        keys = self._usable()
+        if not keys:
+            raise LookupError("the identity provider's keys are unavailable")
+        if kid not in keys:
+            raise LookupError("the identity provider has no such key")
+        return keys[kid]
+
+    def _age(self) -> float:
+        return time.monotonic() - self._fetched_at
+
+    def _usable(self) -> dict[str | None, jwt.PyJWK]:
+        return self._keys if self._age() < self.MAX_STALE_SECONDS else {}
+
+    def _needs_fetch(self, kid: str) -> bool:
+        if time.monotonic() < self._retry_at:
+            return False
+        limit = self.LIFESPAN_SECONDS
+        if kid not in self._keys:
+            limit = min(limit, self.UNKNOWN_KEY_COOLDOWN_SECONDS)
+        return self._age() >= limit
+
+    def _fetch(self) -> None:
+        try:
+            keys = self._client.get_signing_keys()
+        except (jwt.PyJWTError, OSError, ValueError) as exc:
+            self._retry_at = time.monotonic() + self.RETRY_SECONDS
+            logger.warning("cannot fetch the identity provider's keys: %s", exc)
+            if not _is_outage(exc):
+                self._keys = {}
+        else:
+            self._keys = {key.key_id: key for key in keys}
+            self._fetched_at = time.monotonic()
 
 
 def _is_outage(error: Exception) -> bool:
-    """Whether the provider gave no answer, rather than one we can't use."""
+    """Whether the provider gave no answer, rather than one that withdraws its keys."""
     cause = error.__cause__ if isinstance(error, jwt.PyJWKClientConnectionError) else error
     if isinstance(cause, urllib.error.HTTPError):
-        return cause.code >= 500
+        return cause.code not in (401, 403, 404, 410)
     return isinstance(cause, OSError | http.client.HTTPException)
 
 

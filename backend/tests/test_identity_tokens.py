@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import anyio
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -138,6 +139,8 @@ class _Provider:
         ).encode()
         self.jwks: bytes = b'{"keys": []}'
         self.down = False
+        self.answer = threading.Event()
+        self.answer.set()
         self.resets = False
         self.status = 503
         self.refused = 0
@@ -168,6 +171,7 @@ class _Provider:
 def provider() -> Iterator[_Provider]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            served.answer.wait(timeout=5)
             if served.down:
                 served.refused += 1
                 if served.resets:
@@ -211,11 +215,15 @@ async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
         await verifier.verify(token)
 
 
-@pytest.mark.parametrize("resets", [False, True])
+@pytest.mark.parametrize(("resets", "status"), [(True, 0), (False, 503), (False, 429)])
 async def test_known_keys_survive_a_short_provider_outage(
-    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch, resets: bool
+    idp: FakeIdentityProvider,
+    provider: _Provider,
+    monkeypatch: pytest.MonkeyPatch,
+    resets: bool,
+    status: int,
 ) -> None:
-    provider.resets = resets
+    provider.resets, provider.status = resets, status
     monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.2)
     provider.publish(idp)
     verifier = provider.verifier()
@@ -266,6 +274,46 @@ async def test_a_withdrawn_key_is_refused_soon_after_an_outage_ends(
 
     with pytest.raises(AuthenticationError):
         await verifier.verify(token)
+
+
+async def test_a_hanging_provider_holds_up_one_request_only(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_KeySet, "UNKNOWN_KEY_COOLDOWN_SECONDS", 0.0)
+    monkeypatch.setattr(_KeySet, "LIFESPAN_SECONDS", 0.1)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+    provider.answer.clear()
+    time.sleep(0.2)
+
+    done: list[str] = []
+
+    async def verify(name: str) -> None:
+        await verifier.verify(token)
+        done.append(name)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(verify, "fetching")
+        await anyio.sleep(0.2)
+        with anyio.fail_after(2):
+            await verify("cached")
+        provider.answer.set()
+
+    assert done == ["cached", "fetching"]
+
+
+async def test_requests_wait_for_the_first_keys(
+    idp: FakeIdentityProvider, provider: _Provider
+) -> None:
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+
+    async with anyio.create_task_group() as tasks:
+        for _ in range(10):
+            tasks.start_soon(verifier.verify, token)
 
 
 async def test_a_new_key_is_picked_up_without_a_request_per_unknown_key(
