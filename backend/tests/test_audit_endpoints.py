@@ -178,6 +178,7 @@ def test_a_failed_read_is_a_503(idp: FakeIdentityProvider) -> None:
             id="from-after-to",
         ),
         pytest.param({"actor_id": "x" * 256}, id="actor-too-long"),
+        pytest.param({"actor_id": "a\x00b"}, id="actor-with-nul"),
     ],
 )
 def test_invalid_filters_are_rejected_unaudited(

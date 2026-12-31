@@ -298,6 +298,23 @@ async def test_the_relay_survives_unexpected_errors() -> None:
     assert sleeps == [1.0, 1.0]
 
 
+@pytest.mark.anyio
+async def test_a_malformed_database_url_does_not_leak_its_password(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def stop(_: float) -> None:
+        raise StopLoop
+
+    # No colon after the scheme: libpq quotes the whole string back (SEC-04).
+    relay = AuditRelay("postgres//osint:hunter2@h/db", JsonLogSink(io.StringIO()), sleep=stop)
+
+    with pytest.raises(StopLoop):
+        await relay.run_forever()
+
+    assert "audit delivery to json-log failed: ProgrammingError" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
 def test_batch_size_must_be_positive() -> None:
     with pytest.raises(ValueError, match="batch_size"):
         AuditRelay("postgresql://unused", JsonLogSink(io.StringIO()), batch_size=0)

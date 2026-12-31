@@ -190,7 +190,9 @@ def _valid_ip_or_none(value: str | None) -> str | None:
     if value is None:
         return None
     try:
-        return str(ipaddress.ip_address(value))
+        # A link-local IPv6 peer may carry a zone (fe80::1%eth0), which only
+        # means something on this host and which Postgres inet refuses.
+        return str(ipaddress.ip_address(value.partition("%")[0]))
     except ValueError:
         return None
 

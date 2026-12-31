@@ -266,7 +266,10 @@ def create_app(
     async def audit_events(
         http_request: Request,
         principal: Annotated[Principal, Depends(require(Permission.AUDIT_READ))],
-        actor_id: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+        # Postgres text cannot hold NUL, so no event could match one.
+        actor_id: Annotated[
+            str | None, Query(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
+        ] = None,
         case_id: uuid.UUID | None = None,
         action: AuditAction | None = None,
         occurred_from: Annotated[AwareDatetime | None, Query(description="Inclusive")] = None,
