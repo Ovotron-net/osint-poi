@@ -19,6 +19,7 @@ from osint_poi.identity import (
     Role,
     TokenVerifier,
 )
+from osint_poi.identity._tokens import _KeySetClient
 from tests.auth_helpers import AUDIENCE, FakeIdentityProvider
 
 pytestmark = pytest.mark.anyio
@@ -134,6 +135,8 @@ class _Provider:
             {"issuer": self.issuer, "jwks_uri": f"{self.issuer}/jwks"}
         ).encode()
         self.jwks: bytes = b'{"keys": []}'
+        self.down = False
+        self.refused = 0
 
     def publish(self, *idps: FakeIdentityProvider) -> None:
         keys = [
@@ -161,6 +164,10 @@ class _Provider:
 def provider() -> Iterator[_Provider]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            if served.down:
+                served.refused += 1
+                self.send_error(503)
+                return
             body = served.jwks if self.path == "/jwks" else served.discovery
             self.send_response(200)
             self.end_headers()
@@ -189,6 +196,41 @@ async def test_a_withdrawn_key_is_refused_once_the_key_set_expires(
     await verifier.verify(token)
 
     provider.publish(FakeIdentityProvider(kid="replacement"))
+    time.sleep(0.3)
+
+    with pytest.raises(AuthenticationError):
+        await verifier.verify(token)
+
+
+async def test_known_keys_survive_a_short_provider_outage(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.2)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+
+    provider.down = True
+    time.sleep(0.3)
+    await verifier.verify(token)
+    time.sleep(0.3)
+    await verifier.verify(token)
+
+    assert provider.refused == 1, "the provider was asked again before the retry interval"
+
+
+async def test_known_keys_are_not_trusted_through_a_long_outage(
+    idp: FakeIdentityProvider, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(OidcDiscoveryKeyResolver, "JWKS_LIFESPAN_SECONDS", 0.1)
+    monkeypatch.setattr(_KeySetClient, "MAX_STALE_SECONDS", 0.2)
+    provider.publish(idp)
+    verifier = provider.verifier()
+    token = idp.token(iss=provider.issuer)
+    await verifier.verify(token)
+
+    provider.down = True
     time.sleep(0.3)
 
     with pytest.raises(AuthenticationError):

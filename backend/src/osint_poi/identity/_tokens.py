@@ -8,6 +8,7 @@ issuer, audience and expiry are right, and its `amr` claim shows a second factor
 import json
 import logging
 import threading
+import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -118,13 +119,52 @@ class TokenVerifier:
         )
 
 
+class _KeySetClient(jwt.PyJWKClient):
+    """Falls back to the last key set it fetched while the provider is unreachable.
+
+    Without this, a provider restart would turn every valid token into a 401 as
+    soon as the cached set expired. The fallback is bounded, so a withdrawn key
+    cannot outlive it, and only covers connection errors: a provider that
+    answers is always believed.
+    """
+
+    # PyJWKClient caches what fetch_data returns for its full lifespan, so a key
+    # is trusted for at most this long plus JWKS_LIFESPAN_SECONDS: 15 minutes.
+    MAX_STALE_SECONDS = 600
+    RETRY_SECONDS = 15
+
+    _last_good: dict[str, Any] | None = None
+    _fetched_at = 0.0
+    _retry_at = 0.0
+
+    def fetch_data(self) -> dict[str, Any]:
+        # Callers hold the client's lock, so one slow failure is not repeated by
+        # every request that was waiting behind it.
+        now = time.monotonic()
+        fallback = self._last_good if now - self._fetched_at < self.MAX_STALE_SECONDS else None
+        if fallback is not None and now < self._retry_at:
+            return fallback
+        try:
+            key_set: dict[str, Any] = super().fetch_data()
+        except jwt.PyJWKClientConnectionError:
+            if fallback is None:
+                raise
+            logger.warning("identity provider unreachable; using its last known signing keys")
+            self._retry_at = time.monotonic() + self.RETRY_SECONDS
+            return fallback
+        self._last_good = key_set
+        self._fetched_at = now
+        return key_set
+
+
 class OidcDiscoveryKeyResolver:
     """Finds the provider's signing keys through OIDC discovery, then caches them.
 
     Discovery runs on first use, not at construction, so the API starts even if
     the identity provider is down. Unknown key ids trigger one JWKS refetch, so
     key rotation at the provider needs no restart. A key the provider withdraws
-    stops being accepted once the cached JWKS expires.
+    stops being accepted once the cached JWKS expires, or within 15 minutes if
+    the provider is unreachable.
     """
 
     JWKS_LIFESPAN_SECONDS = 300
@@ -132,7 +172,7 @@ class OidcDiscoveryKeyResolver:
     def __init__(self, issuer: str, timeout_seconds: float = 5.0) -> None:
         self._issuer = issuer.rstrip("/")
         self._timeout = timeout_seconds
-        self._client: jwt.PyJWKClient | None = None
+        self._client: _KeySetClient | None = None
         self._lock = threading.Lock()
 
     def __call__(self, kid: str | None) -> SigningKey:
@@ -152,7 +192,7 @@ class OidcDiscoveryKeyResolver:
                     raise LookupError("discovery document is for a different issuer")
                 # Never cache_keys=True: that cache has no expiry, so a revoked
                 # key would be trusted until the process restarts.
-                self._client = jwt.PyJWKClient(
+                self._client = _KeySetClient(
                     discovery["jwks_uri"],
                     cache_keys=False,
                     lifespan=self.JWKS_LIFESPAN_SECONDS,

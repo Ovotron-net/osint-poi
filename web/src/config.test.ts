@@ -42,6 +42,17 @@ describe("parseRuntimeConfig", () => {
     expect(parse).not.toThrow(/hunter2/)
   })
 
+  it("does not echo a malformed URL, which may hold credentials", () => {
+    const parse = () =>
+      parseRuntimeConfig({
+        apiBaseUrl: "https://user:hunter2@api example.test",
+        oidc: OIDC,
+      })
+
+    expect(parse).toThrow(/apiBaseUrl is not a URL/)
+    expect(parse).not.toThrow(/hunter2/)
+  })
+
   it.each([
     ["not an object", "nope"],
     ["missing apiBaseUrl", { oidc: OIDC }],

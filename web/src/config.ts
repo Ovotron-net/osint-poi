@@ -31,7 +31,8 @@ function httpUrl(value: unknown, field: string): string {
   try {
     url = new URL(value)
   } catch {
-    throw new RuntimeConfigError(`config.json: ${field} is not a URL: ${value}`)
+    // The value is not echoed: it may hold credentials.
+    throw new RuntimeConfigError(`config.json: ${field} is not a URL`)
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new RuntimeConfigError(`config.json: ${field} must use http or https`)
